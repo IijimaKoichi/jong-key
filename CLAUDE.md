@@ -31,6 +31,14 @@
   Gitに乗らないため、両方のPCで内容を揃えたい場合は手動でコピーする必要がある
   （本ファイル・`AGENTS.md`とは違い、Obsidian Vault（`Documents/GitHub`）にも表示されない。
   Vaultの外にあるため）
+- **セッション開始時、このリポジトリの`git pull`に加えて、同じObsidian Vault
+  （`Documents/GitHub/`）内の他の麻雀関連リポジトリ（`../mahjong-tracker`・
+  `../mahjong-live`）も`git fetch`し、pull漏れ（ahead/behind）が無いか確認する**
+  （2026-09-07・本人合意。mahjong-tracker側CLAUDE.mdに詳細）。Obsidian Vault自体は
+  gitリポジトリではなく、Obsidian Sync・Obsidian Gitプラグインも導入しない方針にした
+  （「1 vault = 1 リポジトリ」前提のツールで、独立した複数リポジトリが並ぶこの構成とは
+  相性が悪く、`.git`ごと同期されて壊れる既知の問題がある）。この横断fetchチェックが
+  実質的な安全網になる
 
 ## 参照の入口
 
