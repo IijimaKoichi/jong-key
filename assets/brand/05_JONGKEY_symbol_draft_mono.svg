@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1254 1254" width="1254" height="1254">
+<defs>
+  <linearGradient id="gold" gradientUnits="userSpaceOnUse" x1="80" y1="1040" x2="1120" y2="320">
+    <stop offset="0" stop-color="#7A5206"/><stop offset=".3" stop-color="#A87A1C"/>
+    <stop offset=".55" stop-color="#E0B445"/><stop offset=".75" stop-color="#F6D46A"/>
+    <stop offset=".9" stop-color="#D9A93C"/><stop offset="1" stop-color="#B8862A"/>
+  </linearGradient>
+  <linearGradient id="goldEdge" gradientUnits="userSpaceOnUse" x1="80" y1="1040" x2="1120" y2="320">
+    <stop offset="0" stop-color="#5E3B00"/><stop offset="1" stop-color="#8E6107"/>
+  </linearGradient>
+  <linearGradient id="blackEdge" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1254" y2="1254">
+    <stop offset="0" stop-color="#3A3A3A"/><stop offset="1" stop-color="#1A1A1A"/>
+  </linearGradient>
+</defs>
+
+<g id="symbol">
+<path fill="#000" fill-rule="evenodd" d="M533.0 197.5 L690.0 61.0 L690.0 925.5 L533.0 1062.0 Z M589 551 A62 62 0 1 1 633 551 L667 782 L555 782 Z"/>
+<path fill="#000" d="M267.9 425.0 L521.0 205.0 L521.0 312.0 L391.0 425.0 Z"/>
+<path fill="#000" d="M421.0 427.6 L521.0 331.0 L521.0 727.0 L421.0 823.6 Z"/>
+<path fill="#000" d="M213.6 1035.0 L521.0 738.1 L521.0 1035.0 Z"/>
+<path fill="#000" d="M58.0 1035.0 L408.0 697.0 L408.0 834.1 L200.0 1035.0 Z"/>
+<path fill="#000" d="M705.0 502.0 L897.6 316.0 L1062.0 316.0 L705.0 660.8 Z"/>
+<path fill="#000" d="M1064.0 321.0 L1103.6 321.0 L732.9 679.0 L712.3 660.6 Z"/>
+<path fill="#000" d="M705.0 680.0 L992.5 1035.0 L864.5 1035.0 L705.0 838.0 Z"/>
+<path fill="#000" d="M734.0 704.0 L821.5 633.0 L1147.0 1035.0 L1002.0 1035.0 Z"/>
+</g>
+</svg>
