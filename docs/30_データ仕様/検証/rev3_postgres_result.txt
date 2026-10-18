@@ -1,0 +1,41 @@
+— 自-a: 枠の CHECK と外部キーの set null —
+✓ トリガー無しでは、連携中の人の所属を消すと CHECK で止まる（自-a の再現） — 拒否: new row for relation "group_players" violates check constraint "group_players_check"
+✓ トリガー有りでは、所属を消せる
+✓ 枠は released・連携の列は NULL — {"link_state":"released","linked_user_id":null,"linked_at":null}
+— F-2: ルールの版の不変トリガー —
+✓ 更新も削除も全部拒否するトリガーだと、版を作った人の退会が止まる（F-2 の再現） — 拒否: rule_versions are immutable
+✓ 絞ったトリガーでも、版の中身の書き換えは拒否する — 拒否: rule_versions are immutable
+✓ 消されていないグループの版は消せない — 拒否: rule_versions cannot be deleted
+— 11: 退会（auth.users の削除）—
+✓ owner（作成者・承認者・版の作成者・卓の開始者）の退会が通る
+✓ groups.created_by が NULL
+✓ 作成者・開始者・訂正者・承認者が全部 NULL、参加の失敗の記録は消えた — {"inv":0,"rv":0,"lt":0,"s":0,"hr":0,"dec":0,"ja":0}
+✓ ルールの版の中身はそのまま
+✓ 半荘の着席4行（成績）は残る
+✓ 退会した人の枠は released — {"link_state":"released","linked_user_id":null}
+✓ 一番古い admin が owner になった
+— 15: 所属が消える3つの経路の後始末 —
+✓ leave_group（本人が抜ける）: A の claim の申請者と未使用の印が片付き、B の記録は残る — {"claimsA":0,"chA":0,"claimsB":1}
+✓ remove_member（owner が外す）: A の claim の申請者と未使用の印が片付き、B の記録は残る — {"claimsA":0,"chA":0,"claimsB":1}
+✓ 退会: A の claim の申請者と未使用の印が片付き、B の記録はB でも片付く — {"claimsA":0,"chA":0,"claimsB":0}
+— 13: 他のグループの混入 —
+✓ A のセッションの顔ぶれに B の枠を入れる — 拒否: insert or update on table "session_players" violates foreign key constraint "session_players_group_id_player_id_fkey"
+✓ group_id を B と偽って A のセッションに入れる — 拒否: insert or update on table "session_players" violates foreign key constraint "session_players_session_id_group_id_fkey"
+✓ A の半荘の着席に、session_id を B にして B の名簿の枠を座らせる（自-b） — 拒否: insert or update on table "hanchan_seats" violates foreign key constraint "hanchan_seats_hanchan_id_session_id_fkey"
+✓ A の半荘に、その日の顔ぶれにいない枠を座らせる — 拒否: insert or update on table "hanchan_seats" violates foreign key constraint "hanchan_seats_session_id_player_id_fkey"
+✓ 実在しない席に賞を付ける — 拒否: insert or update on table "hanchan_awards" violates foreign key constraint "hanchan_awards_hanchan_id_seat_fkey"
+✓ 存在しない局を指す役満 — 拒否: insert or update on table "hanchan_yakuman" violates foreign key constraint "hanchan_yakuman_hanchan_id_hand_seq_fkey"
+✓ 局の記録が無い役満（hand_seq NULL）は入る
+✓ A のセッションを、まだどこにもつながっていない B の進行卓につなぐ — 拒否: insert or update on table "sessions" violates foreign key constraint "sessions_live_table_id_group_id_fkey"
+✓ 1グループに未連携の枠（linked_user_id NULL）は何個あってもよい
+✓ 所属していない人を枠につなぐ — 拒否: insert or update on table "group_players" violates foreign key constraint "group_players_group_id_linked_user_id_fkey"
+✓ [RPC で見る所] B の版を A のセッションに指せてしまう（外部キーでは止まらない）
+✓ [RPC で見る所] A の既定の版に B の版を指せてしまう
+— 12: グループの削除 —
+✓ soft delete（deleted_at を付ける）は通る
+✓ 着席はそのまま（何も消えない）
+✓ ①を飛ばすと、子を全部消した後でも版が消せない（既定の版 ↔ グループの循環） — 拒否: update or delete on table "rule_versions" violates foreign key constraint "groups_default_rule_version_id_fkey" on table "groups"
+✓ 物理削除は ①既定の版を NULL → ②子から順 → ③版 → ④グループ の順で最後まで通る
+✓ グループは消えた
+
+33/33 が期待どおり
