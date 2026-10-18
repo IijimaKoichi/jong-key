@@ -9,21 +9,23 @@
 — 11: 退会（auth.users の削除）—
 ✓ owner（作成者・承認者・版の作成者・卓の開始者）の退会が通る
 ✓ groups.created_by が NULL
-✓ 作成者・開始者・訂正者・承認者が全部 NULL、参加の失敗の記録は消えた — {"inv":0,"rv":0,"lt":0,"s":0,"hr":0,"dec":0,"ja":0}
+✓ 作成者・開始者・訂正者・承認者・プランの購入者・枠を選んだ人が全部 NULL、参加の失敗の記録は消えた — {"plan":0,"seat":0,"inv":0,"rv":0,"lt":0,"s":0,"hr":0,"dec":0,"ja":0}
 ✓ ルールの版の中身はそのまま
 ✓ 半荘の着席4行（成績）は残る
 ✓ 承認者が退会しても claim の行は消えない
 ✓ 退会した人の枠は released — {"link_state":"released","linked_user_id":null}
-✓ 一番古い admin が owner になった
+✓ 編集できる人の中で一番古い人が持ち主になった
 — 15: 所属の削除・退会による後始末（RPC の経路は試していない。REV-PLAN-026）—
-✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"4c0d3f4c-f4f2-4e79-afb6-969df27401cf"}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"f6b553cc-335f-4a6f-8a09-4955a8b71599"}
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の承認者（owner）は残る
-✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の claim の行は残り、申請者はそのまま — {"claimant_user_id":"e64b79c7-9922-4bcd-bb97-1557d796263c"}
-✓ 所属の行の削除（leave_group・remove_member が行う操作）: 消えるのはその人の A の未使用の印だけ。別の人の印は残る — {"unused":0,"used":1,"other":1,"b":1}
-✓ 退会（auth.users の削除）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"26344371-0dc4-4d5b-84c4-1cf466e24cf3"}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の claim の行は残り、申請者はそのまま — {"claimant_user_id":"7191a02f-42bf-47f0-a2ce-b0de52a800e2"}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: プランの枠は、その人の A の分だけが消える。別の人の枠は残る — {"a":0,"b":1,"other":1}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: 抜けた人は A で編集できない
+✓ 退会（auth.users の削除）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"ae74cc04-f765-4c7d-8038-a5086006db8b"}
 ✓ 退会（auth.users の削除）: A の claim の承認者（owner）は残る
 ✓ 退会（auth.users の削除）: B の claim の行は残り、申請者は NULL — {"claimant_user_id":null}
-✓ 退会（auth.users の削除）: 消えるのはその人の印の全部（cascade）。別の人の印は残る — {"unused":0,"used":0,"other":1,"b":0}
+✓ 退会（auth.users の削除）: プランの枠は、その人の A の分と B の分が消える。別の人の枠は残る — {"a":0,"b":0,"other":1}
+✓ 退会（auth.users の削除）: 抜けた人は A で編集できない
 — 13: 他のグループの混入 —
 ✓ A のセッションの顔ぶれに B の枠を入れる — 狙いどおり拒否: insert or update on table "session_players" violates foreign key constraint "session_players_group_id_player_id_fkey"
 ✓ group_id を B と偽って A のセッションに入れる — 狙いどおり拒否: insert or update on table "session_players" violates foreign key constraint "session_players_session_id_group_id_fkey"
@@ -37,13 +39,26 @@
 ✓ 所属していない人を枠につなぐ — 狙いどおり拒否: insert or update on table "group_players" violates foreign key constraint "group_players_group_id_linked_user_id_fkey"
 ✓ [DB では防がない] B の版を A のセッションに指せる
 ✓ [DB では防がない] A の既定の版に B の版を指せる
+✓ 所属していない人をプランの枠に選ぶ — 狙いどおり拒否: insert or update on table "group_editor_seats" violates foreign key constraint "group_editor_seats_group_id_user_id_fkey"
+— 役割: is_editor（DEC-006）—
+✓ 個人で課金している人は編集できる
+✓ プランの枠に選ばれた人は編集できる
+✓ 見る人は編集できない
+✓ 課金者がいるグループでは、無料の1人（持ち主）は編集できない
+✓ プランの席数（3）を超えて選ばれた人は、新しい方から編集できない
+✓ プランを2つにすると（6席）、4人目も編集できる
+✓ プランが全部切れると、枠の人は編集できない（行は残る）
+✓ プランが切れても枠の行は消えない
+✓ 個人の課金が切れると編集できない
+✓ 編集できる人が誰もいなくなると、無料の1人（持ち主）が編集できる
+✓ 無料の1人を同じグループに2人置く — 狙いどおり拒否: duplicate key value violates unique constraint "group_memberships_one_free_editor"
 — 12: グループの削除 —
 ✓ soft delete（deleted_at を付ける）は通る
 ✓ 着席はそのまま（何も消えない）
 ✓ ①を飛ばすと、子を全部消した後でも版が消せない（既定の版 ↔ グループの循環） — 狙いどおり拒否: update or delete on table "rule_versions" violates foreign key constraint "groups_default_rule_version_id_fkey" on table "groups"
-✓ 物理削除は ①既定の版を NULL → ②子から順 → ③版 → ④グループ の順で最後まで通る — 40 行に作用
+✓ 物理削除は ①既定の版を NULL → ②子から順 → ③版 → ④グループ の順で最後まで通る — 41 行に作用
 ✓ 全部の表で A の行だけが消え（どの表も1行以上あった）、B とプリセットは残る
 ✓ プリセットの版は残る
 ✓ B の着席は残る
 
-41/41 が期待どおり
+55/55 が期待どおり
