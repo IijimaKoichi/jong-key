@@ -17,12 +17,12 @@
 ✓ 最後の持ち主が退会すると、一番古い所属者が持ち主になった
 ✓ ほかに持ち主がいれば、移譲は起きない（一番古い人が勝手に持ち主にならない） — 1
 — 15: 所属の削除・退会による後始末（RPC の経路は試していない。REV-PLAN-026）—
-✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"3f8cf96b-f63b-4ef0-8ac8-c065eb5fd6ea"}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"74b227d6-61ee-4490-8bc6-e77b7639ddc1"}
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の承認者（持ち主）は残る
-✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の claim の行は残り、申請者はそのまま — {"claimant_user_id":"0feeb3e7-51f3-44e9-81fb-ae172f96d427"}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の claim の行は残り、申請者はそのまま — {"claimant_user_id":"779cfd20-ef14-4532-a33a-bfbc39294247"}
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: 抜けた人は A の所属者ではない
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の所属は残る
-✓ 退会（delete_account）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"502e3210-80f1-4fde-b283-ad60f180c63a"}
+✓ 退会（delete_account）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"3c8c8cd6-8810-477b-b29c-3758b9d534a2"}
 ✓ 退会（delete_account）: A の claim の承認者（持ち主）は残る
 ✓ 退会（delete_account）: B の claim の行は残り、申請者は NULL — {"claimant_user_id":null}
 ✓ 退会（delete_account）: 抜けた人は A の所属者ではない
@@ -51,6 +51,8 @@
 — 16: 所属の表の RLS は security definer の判定で書く（自分を読むポリシーは止まる）—
 ✓ （再現）所属の表のポリシーが所属の表を呼び手の権限で読むと、止まる（infinite recursion） — infinite recursion detected in policy for relation "group_memberships"
 ✓ security definer の判定なら、見る人には自分のグループの所属4行だけが見える（B の行は見えない） — 4 行
+✓ 持ち主だけが読める表（invites）は、持ち主1行・見る人0行・ログインしていない人0行 — {"owner":1,"viewer":0,"anon":0}
+✓ 3版目の役割の値（editor）は入らない — 狙いどおり拒否: new row for relation "group_memberships" violates check constraint "group_memberships_role_check"
 — 12: グループの削除 —
 ✓ soft delete（deleted_at を付ける）は通る
 ✓ 着席はそのまま（何も消えない）
@@ -60,4 +62,4 @@
 ✓ プリセットの版は残る
 ✓ B の着席は残る
 
-53/53 が期待どおり
+55/55 が期待どおり

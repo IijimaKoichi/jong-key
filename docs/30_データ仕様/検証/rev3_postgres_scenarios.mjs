@@ -293,7 +293,26 @@ for (const kind of ['inline', 'definer']) {
   try { rows = (await db.query(`select group_id from group_memberships`)).rows; } catch (e) { err = e.message.split('\n')[0]; }
   await db.exec(`reset role`);
   if (kind === 'inline') mark(err !== null && err.includes('infinite recursion'), '（再現）所属の表のポリシーが所属の表を呼び手の権限で読むと、止まる（infinite recursion）', err || '通ってしまった');
-  else mark(err === null && rows.length === 4 && rows.every(r => r.group_id === A.g), 'security definer の判定なら、見る人には自分のグループの所属4行だけが見える（B の行は見えない）', err || `${rows.length} 行`);
+  else {
+    mark(err === null && rows.length === 4 && rows.every(r => r.group_id === A.g), 'security definer の判定なら、見る人には自分のグループの所属4行だけが見える（B の行は見えない）', err || `${rows.length} 行`);
+    // 持ち主だけが読める表（invites）の RLS（F4-9）
+    await db.exec(`alter table invites enable row level security;
+      create policy owners_read on invites for select using ((select private.is_owner(group_id)));`);
+    const seen = {};
+    for (const [k, u] of [['owner', A.owner], ['viewer', A.newbie], ['anon', null]]) {
+      await as(db, u);
+      await db.exec(`set role app_user`);
+      seen[k] = (await db.query(`select id from invites`)).rows.length;
+      await db.exec(`reset role`);
+    }
+    mark(seen.owner === 1 && seen.viewer === 0 && seen.anon === 0, '持ち主だけが読める表（invites）は、持ち主1行・見る人0行・ログインしていない人0行', JSON.stringify(seen));
+  }
+}
+{
+  const db = await fresh();
+  const A = await stage(db, 'A');
+  await expectFail(db, '3版目の役割の値（editor）は入らない', 'group_memberships_role_check',
+    `update group_memberships set role = 'editor' where group_id = $1 and user_id = $2`, [A.g, A.newbie]);
 }
 
 console.log('— 12: グループの削除 —');
