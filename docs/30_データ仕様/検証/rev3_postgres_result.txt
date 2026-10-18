@@ -17,12 +17,12 @@
 ✓ 最後の持ち主が退会しても、持ち主は自動で誰にも渡らない（DEC-008 決定4）
 ✓ グループと残りの所属者3人はそのまま
 — 15: 所属の削除・退会による後始末（RPC の経路は試していない。REV-PLAN-026）—
-✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"c21ec889-20a1-44aa-bed1-079c8225067d"}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"303f4cbb-14b9-456e-841c-da0b72121f05"}
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の承認者（持ち主）は残る
-✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の claim の行は残り、申請者はそのまま — {"claimant_user_id":"886fe86b-f717-4868-ab8d-f816ed941236"}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の claim の行は残り、申請者はそのまま — {"claimant_user_id":"bbed1954-3db4-49ab-9be0-fef50c28e59f"}
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: 抜けた人は A の所属者ではない
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の所属は残る
-✓ 退会（delete_account）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"63572de8-0c1c-486e-9cb3-447e4d30a715"}
+✓ 退会（delete_account）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"237f1b93-fd44-4c25-a6be-cee334b05fa3"}
 ✓ 退会（delete_account）: A の claim の承認者（持ち主）は残る
 ✓ 退会（delete_account）: B の claim の行は残り、申請者は NULL — {"claimant_user_id":null}
 ✓ 退会（delete_account）: 抜けた人は A の所属者ではない
@@ -43,20 +43,32 @@
 ✓ 見る人（無料）は卓モードを使えない
 ✓ A のプランの枠の人は、所属していない B では使えない
 ✓ A のプランの枠は B には効かない（B に所属しても B の枠ではない）
-✓ プランを買っていない人は枠を選べない — 狙いどおり拒否: only the plan purchaser can assign seats
+✓ プランを買っていない人は枠を選べない — 狙いどおり拒否: not allowed to manage this plan
 ✓ 買った人は枠を選べる（2人目）
 ✓ 買った人は枠を選べる（3人目）
 ✓ 席数（3）が埋まったら4人目は選べない — 狙いどおり拒否: plan seats are full
-✓ （直接入れた）4人目は、席数を超えた新しい方なので使えない
-✓ 席が余っていても、買った人は1人ずつ外せる
-✓ サークルプランが切れると、枠の人は使えない
-✓ プランが切れても枠の行は消えない
+✓ 席が埋まっていても、買った人は1人ずつ外せる
+✓ 外された人は使えない
+✓ 新しいプラン（2席）を買った人は、切れたプランの枠の人数に関係なく選べる（1人目）
+✓ （2人目）
+✓ 新しいプランの枠の人だけが使え、切れたプランの枠の人は使えない
+✓ グループを抜けた買った人は、もう枠を選べない — 狙いどおり拒否: not allowed to manage this plan
+✓ 買った人がいないプランは、持ち主が代わりに枠を外せる
+✓ 持ち主が代わりに枠を選べる
+✓ 見る人は代わりに選べない — 狙いどおり拒否: not allowed to manage this plan
 ✓ 個人プランが取り消されると使えない
 ✓ 無料の人は卓モードの卓を開けない — 狙いどおり拒否: table mode requires a paid plan
-✓ 有料の人は卓を開ける（opened_paid が付く）
+✓ 有料の人は卓を開ける
+✓ 開いた卓には opened_paid が付いている（F6-9）
 ✓ 途中で課金が切れても、開いた本人はその卓を続けられる
 ✓ 課金が切れた後は、新しい卓を開けない — 狙いどおり拒否: table mode requires a paid plan
-✓ 別の有料の人でも、ほかの人が開いた卓の続きは書けない（開いた本人だけ）
+✓ 別の有料の人でも、ほかの人が開いた卓の続きは書けない（開いた本人だけ。REV-PLAN-053）
+✓ 開いた本人でも、グループを抜けたら続きは書けない（REV-PLAN-059）
+✓ 通信断で開いた卓でも、最初の半荘の時点で無料なら受けない — 狙いどおり拒否: table mode requires a paid plan
+✓ 最初の半荘の時点で有料なら、卓の行を作る
+✓ 通信断の卓にも opened_paid が付く
+✓ その後プランが切れても、開いた本人はその卓を続けられる
+✓ グループが消されたら、続きは書けない（REV-PLAN-059）
 ✓ 個人プランの人が退会すると、その人の課金の状態の行は cascade で消える
 ✓ プランの枠の人が退会すると、その枠の行は cascade で消える
 ✓ プランそのもの（買った人のもの）は残る
@@ -75,6 +87,7 @@
 ✓ [DB では防がない] A の既定の版に B の版を指せる
 ✓ 手入力のセッションを同じ client_session_id で二重に作る（REV-PLAN-045） — 狙いどおり拒否: duplicate key value violates unique constraint "sessions_client_session_id_key"
 ✓ 所属していない人をプランの枠に入れる — 狙いどおり拒否: insert or update on table "group_plan_seats" violates foreign key constraint "group_plan_seats_group_id_user_id_fkey"
+✓ B のプランの枠を A のグループの枠として入れる — 狙いどおり拒否: insert or update on table "group_plan_seats" violates foreign key constraint "group_plan_seats_plan_id_group_id_fkey"
 ✓ claim の method に決まっていない値を入れる — 狙いどおり拒否: new row for relation "player_claims" violates check constraint "player_claims_method_check"
 — 16: 2つの役割（private.is_member・private.is_owner。DEC-007）—
 ✓ 作った人は持ち主
@@ -98,4 +111,4 @@
 ✓ 人の表（課金の状態・参加の失敗）は、グループの物理削除では消えない（F5-6） — {"ent":2,"ja":2}
 ✓ B の着席は残る
 
-89/89 が期待どおり
+102/102 が期待どおり

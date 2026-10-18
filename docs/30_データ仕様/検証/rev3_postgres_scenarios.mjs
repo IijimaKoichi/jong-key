@@ -29,10 +29,10 @@ const judgeFunctions = `
                    where m.group_id = g and m.user_id = auth.uid() and gr.deleted_at is null) and (
       exists (select 1 from public.user_entitlements e where e.user_id = auth.uid() and e.active and e.expires_at > now())
       or exists (
-        select 1 from (select s.user_id, row_number() over (order by s.assigned_at, s.user_id) as rn
-                       from public.group_plan_seats s where s.group_id = g) x
-        where x.user_id = auth.uid()
-          and x.rn <= coalesce((select sum(p.seats) from public.group_plans p where p.group_id = g and p.expires_at > now()), 0)))
+        select 1 from public.group_plans p
+        join lateral (select s.user_id, row_number() over (order by s.assigned_at, s.user_id) as rn
+                      from public.group_plan_seats s where s.plan_id = p.id) x on true
+        where p.group_id = g and p.expires_at > now() and x.user_id = auth.uid() and x.rn <= p.seats))
   $f$;`;
 
 async function fresh({ withReleaseTrigger = true, naiveRuleTrigger = false } = {}) {
@@ -95,23 +95,32 @@ async function fresh({ withReleaseTrigger = true, naiveRuleTrigger = false } = {
       end loop;
       delete from auth.users where id = u;
     end $f$;
-    -- 本文 §3b: assign_plan_seat / release_plan_seat（プランを買った人だけ。選ぶときだけ上限を数える）
-    create function assign_plan_seat(g uuid, u uuid) returns void language plpgsql as $f$
+    -- 本文 §3b: assign_plan_seat / release_plan_seat（そのプランを買った人で今所属している人。買った人がいないプランは持ち主）
+    create function plan_manager_ok(pl uuid) returns bool language sql stable as $f$
+      select exists (select 1 from group_plans p join groups gr on gr.id = p.group_id
+        where p.id = pl and gr.deleted_at is null and (
+          (p.purchaser_user_id = auth.uid() and exists (select 1 from group_memberships m where m.group_id = p.group_id and m.user_id = auth.uid()))
+          or ((p.purchaser_user_id is null or not exists (select 1 from group_memberships m where m.group_id = p.group_id and m.user_id = p.purchaser_user_id))
+              and exists (select 1 from group_memberships m where m.group_id = p.group_id and m.user_id = auth.uid() and m.role = 'owner'))))
+    $f$;
+    create function assign_plan_seat(pl uuid, u uuid) returns void language plpgsql as $f$
+    declare g uuid;
     begin
+      select group_id into g from group_plans where id = pl;
       perform 1 from groups where id = g for update;
-      if not exists (select 1 from group_plans where group_id = g and purchaser_user_id = auth.uid() and expires_at > now()) then
-        raise exception 'only the plan purchaser can assign seats'; end if;
-      if (select count(*) from group_plan_seats where group_id = g) >=
-         coalesce((select sum(seats) from group_plans where group_id = g and expires_at > now()), 0) then
+      if not plan_manager_ok(pl) then raise exception 'not allowed to manage this plan'; end if;
+      if not exists (select 1 from group_plans where id = pl and expires_at > now()) then raise exception 'plan expired'; end if;
+      if (select count(*) from group_plan_seats where plan_id = pl) >= (select seats from group_plans where id = pl) then
         raise exception 'plan seats are full'; end if;
-      insert into group_plan_seats (group_id, user_id, assigned_by) values (g, u, auth.uid());
+      insert into group_plan_seats (plan_id, group_id, user_id, assigned_by) values (pl, g, u, auth.uid());
     end $f$;
-    create function release_plan_seat(g uuid, u uuid) returns void language plpgsql as $f$
+    create function release_plan_seat(pl uuid, u uuid) returns void language plpgsql as $f$
+    declare g uuid;
     begin
+      select group_id into g from group_plans where id = pl;
       perform 1 from groups where id = g for update;
-      if not exists (select 1 from group_plans where group_id = g and purchaser_user_id = auth.uid()) then
-        raise exception 'only the plan purchaser can release seats'; end if;
-      delete from group_plan_seats where group_id = g and user_id = u;
+      if not plan_manager_ok(pl) then raise exception 'not allowed to manage this plan'; end if;
+      delete from group_plan_seats where plan_id = pl and user_id = u;
     end $f$;
     -- 本文 §3b: open_live_table（有料の人だけ。opened_paid を付ける）と、続きを受けるかの判定
     create function open_live_table(g uuid, lt uuid) returns void language plpgsql as $f$
@@ -123,8 +132,17 @@ async function fresh({ withReleaseTrigger = true, naiveRuleTrigger = false } = {
     end $f$;
     create function table_continue_ok(lt uuid) returns bool language sql stable as $f$
       select exists (select 1 from live_tables t where t.id = lt and t.started_by = auth.uid() and t.status = 'live'
+                     and private.is_member(t.group_id)
                      and (t.opened_paid or private.can_table(t.group_id)))
     $f$;
+    -- 本文 §3b: 通信断で開いた卓の最初の半荘（卓の行が無い）。その時点の can_table で決め、真なら opened_paid で行を作る
+    create function first_offline_table_save(g uuid, lt uuid) returns void language plpgsql as $f$
+    begin
+      perform 1 from groups where id = g for update;
+      if not private.can_table(g) then raise exception 'table mode requires a paid plan'; end if;
+      insert into live_tables (id, group_id, started_by, status, opened_paid, seq, rev, started_at, updated_at)
+        values (lt, g, auth.uid(), 'live', true, 1, 1, now(), now());
+    end $f$;
     -- 本文 §3b: take_over_group（グループの行のロック → 持ち主がいないことを確かめる → 呼び手を持ち主に）
     create function take_over_group(g uuid) returns void language plpgsql as $f$
     begin
@@ -165,8 +183,8 @@ async function stage(db, label) {
   for (const [u, role, i] of [[owner, 'owner', 0], [second, 'member', 1], [member, 'member', 2], [newbie, 'member', 3]])
     await db.query(`insert into group_memberships (group_id, user_id, role, joined_at) values ($1,$2,$3, to_timestamp($4))`, [g, u, role, t0 + i]);
   await db.query(`insert into user_entitlements (user_id, active, expires_at) values ($1, true, now() + interval '30 days')`, [second]);  // 個人プラン（持ち主ではない人）
-  await db.query(`insert into group_plans (store_subscription_id, group_id, purchaser_user_id, seats, expires_at) values ($1, $2, $3, 3, now() + interval '30 days')`, [label + '-sub', g, owner]);
-  await db.query(`insert into group_plan_seats (group_id, user_id, assigned_by) values ($1, $2, $3)`, [g, member, owner]);  // サークルプランの枠
+  const plan = (await one(db, `insert into group_plans (store_subscription_id, group_id, purchaser_user_id, seats, expires_at) values ($1, $2, $3, 3, now() + interval '30 days') returning id`, [label + '-sub', g, owner])).id;
+  await db.query(`insert into group_plan_seats (plan_id, group_id, user_id, assigned_by) values ($1, $2, $3, $4)`, [plan, g, member, owner]);  // サークルプランの枠
   const pl = [];
   for (const [i, u] of [[0, owner], [1, second], [2, member], [3, null]])
     pl.push((await one(db, `insert into group_players (group_id, display_name, color, link_state, linked_user_id, linked_at)
@@ -191,7 +209,7 @@ async function stage(db, label) {
   const claimSecond = (await one(db, `insert into player_claims (player_id, claimant_user_id, method, status, decided_by) values ($1, $2, 'owner-link', 'linked', $3) returning id`, [pl[1], second, owner])).id;
   const claimMember = (await one(db, `insert into player_claims (player_id, claimant_user_id, method, status, decided_by) values ($1, $2, 'owner-link', 'linked', $3) returning id`, [pl[2], member, owner])).id;
   await db.query(`insert into join_attempts (user_id, succeeded) values ($1, false)`, [owner]);
-  return { g, owner, second, member, newbie, pl, rv, lt, s, h, claimSecond, claimMember };
+  return { g, plan, owner, second, member, newbie, pl, rv, lt, s, h, claimSecond, claimMember };
 }
 
 console.log('— 自-a: 枠の CHECK と外部キーの set null —');
@@ -311,22 +329,35 @@ console.log('— 20: 卓モードを使えるか（private.can_table。DEC-010�
   mark(!(await ct(A.member, B.g)), 'A のプランの枠の人は、所属していない B では使えない');
   await db.query(`insert into group_memberships (group_id, user_id) values ($1, $2)`, [B.g, A.member]);
   mark(!(await ct(A.member, B.g)), 'A のプランの枠は B には効かない（B に所属しても B の枠ではない）');
-  // プランの枠を選べるのは買った人だけ・上限・外す
+  // プランの枠を選べるのは買った人だけ・上限・外す（プランごと）
   const extra = [];
   for (let i = 0; i < 3; i++) { const u = await user(db); await db.query(`insert into group_memberships (group_id, user_id) values ($1, $2)`, [A.g, u]); extra.push(u); }
   await as(db, A.second);
-  await expectFail(db, 'プランを買っていない人は枠を選べない', 'only the plan purchaser can assign seats', `select assign_plan_seat($1, $2)`, [A.g, extra[0]]);
+  await expectFail(db, 'プランを買っていない人は枠を選べない', 'not allowed to manage this plan', `select assign_plan_seat($1, $2)`, [A.plan, extra[0]]);
   await as(db, A.owner);
-  await expectOk(db, '買った人は枠を選べる（2人目）', `select assign_plan_seat($1, $2)`, [A.g, extra[0]]);
-  await expectOk(db, '買った人は枠を選べる（3人目）', `select assign_plan_seat($1, $2)`, [A.g, extra[1]]);
-  await expectFail(db, '席数（3）が埋まったら4人目は選べない', 'plan seats are full', `select assign_plan_seat($1, $2)`, [A.g, extra[2]]);
-  await db.query(`insert into group_plan_seats (group_id, user_id, assigned_at) values ($1, $2, now() + interval '1 minute')`, [A.g, extra[2]]);
-  mark((await ct(extra[1])) && !(await ct(extra[2])), '（直接入れた）4人目は、席数を超えた新しい方なので使えない');
+  await expectOk(db, '買った人は枠を選べる（2人目）', `select assign_plan_seat($1, $2)`, [A.plan, extra[0]]);
+  await expectOk(db, '買った人は枠を選べる（3人目）', `select assign_plan_seat($1, $2)`, [A.plan, extra[1]]);
+  await expectFail(db, '席数（3）が埋まったら4人目は選べない', 'plan seats are full', `select assign_plan_seat($1, $2)`, [A.plan, extra[2]]);
+  await expectOk(db, '席が埋まっていても、買った人は1人ずつ外せる', `select release_plan_seat($1, $2)`, [A.plan, extra[1]]);
+  mark(!(await ct(extra[1])), '外された人は使えない');
+  // F6-4: 切れたプランの枠は、別のプランの席を塞がない
+  await db.query(`update group_plans set expires_at = now() - interval '1 day' where id = $1`, [A.plan]);
+  const y = extra[2];
+  await db.query(`insert into user_entitlements (user_id, active, expires_at) values ($1, false, now())`, [y]);
+  const plan2 = (await one(db, `insert into group_plans (store_subscription_id, group_id, purchaser_user_id, seats, expires_at) values ('A-sub2', $1, $2, 2, now() + interval '30 days') returning id`, [A.g, y])).id;
+  await as(db, y);
+  await expectOk(db, '新しいプラン（2席）を買った人は、切れたプランの枠の人数に関係なく選べる（1人目）', `select assign_plan_seat($1, $2)`, [plan2, extra[0]]);
+  await expectOk(db, '（2人目）', `select assign_plan_seat($1, $2)`, [plan2, A.newbie]);
+  mark((await ct(extra[0])) && (await ct(A.newbie)) && !(await ct(A.member)), '新しいプランの枠の人だけが使え、切れたプランの枠の人は使えない');
+  // REV-PLAN-057: 買った人が抜けたら、持ち主が代わりに選べる。抜けた買った人は選べない
+  await db.query(`delete from group_memberships where group_id = $1 and user_id = $2`, [A.g, y]);
+  await as(db, y);
+  await expectFail(db, 'グループを抜けた買った人は、もう枠を選べない', 'not allowed to manage this plan', `select release_plan_seat($1, $2)`, [plan2, A.newbie]);
   await as(db, A.owner);
-  await expectOk(db, '席が余っていても、買った人は1人ずつ外せる', `select release_plan_seat($1, $2)`, [A.g, extra[2]]);
-  await db.query(`update group_plans set expires_at = now() - interval '1 day' where group_id = $1`, [A.g]);
-  mark(!(await ct(A.member)), 'サークルプランが切れると、枠の人は使えない');
-  mark(await count(db, `select count(*) from group_plan_seats where group_id = $1`, [A.g]) === 3, 'プランが切れても枠の行は消えない');
+  await expectOk(db, '買った人がいないプランは、持ち主が代わりに枠を外せる', `select release_plan_seat($1, $2)`, [plan2, A.newbie]);
+  await expectOk(db, '持ち主が代わりに枠を選べる', `select assign_plan_seat($1, $2)`, [plan2, extra[1]]);
+  await as(db, A.newbie);
+  await expectFail(db, '見る人は代わりに選べない', 'not allowed to manage this plan', `select assign_plan_seat($1, $2)`, [plan2, A.newbie]);
   await db.query(`update user_entitlements set active = false where user_id = $1`, [A.second]);
   mark(!(await ct(A.second)), '個人プランが取り消されると使えない');
   await as(db, null);
@@ -339,12 +370,32 @@ console.log('— 20: 卓モードを使えるか（private.can_table。DEC-010�
   await as(db, A.newbie);
   await expectFail(db, '無料の人は卓モードの卓を開けない', 'table mode requires a paid plan', `select open_live_table($1, $2)`, [A.g, '00000000-0000-0000-0000-0000000000a0']);
   await as(db, A.second);
-  await expectOk(db, '有料の人は卓を開ける（opened_paid が付く）', `select open_live_table($1, $2)`, [A.g, lt]);
+  await expectOk(db, '有料の人は卓を開ける', `select open_live_table($1, $2)`, [A.g, lt]);
+  mark((await one(db, `select opened_paid from live_tables where id = $1`, [lt])).opened_paid === true, '開いた卓には opened_paid が付いている（F6-9）');
   await db.query(`update user_entitlements set expires_at = now() - interval '1 day' where user_id = $1`, [A.second]);
   mark((await one(db, `select table_continue_ok($1) as v`, [lt])).v, '途中で課金が切れても、開いた本人はその卓を続けられる');
   await expectFail(db, '課金が切れた後は、新しい卓を開けない', 'table mode requires a paid plan', `select open_live_table($1, $2)`, [A.g, '00000000-0000-0000-0000-0000000000a2']);
   await as(db, A.member);
-  mark(!(await one(db, `select table_continue_ok($1) as v`, [lt])).v, '別の有料の人でも、ほかの人が開いた卓の続きは書けない（開いた本人だけ）');
+  mark(!(await one(db, `select table_continue_ok($1) as v`, [lt])).v, '別の有料の人でも、ほかの人が開いた卓の続きは書けない（開いた本人だけ。REV-PLAN-053）');
+  await db.query(`delete from group_memberships where group_id = $1 and user_id = $2`, [A.g, A.second]);
+  await as(db, A.second);
+  mark(!(await one(db, `select table_continue_ok($1) as v`, [lt])).v, '開いた本人でも、グループを抜けたら続きは書けない（REV-PLAN-059）');
+  await as(db, null);
+}
+{
+  // F6-5: 通信断で開いた卓（行が無い）の最初の半荘。その時点で有料なら opened_paid で作り、その後切れても続けられる
+  const db = await fresh();
+  const A = await stage(db, 'A');
+  const lt = '00000000-0000-0000-0000-0000000000b1';
+  await as(db, A.newbie);
+  await expectFail(db, '通信断で開いた卓でも、最初の半荘の時点で無料なら受けない', 'table mode requires a paid plan', `select first_offline_table_save($1, $2)`, [A.g, lt]);
+  await as(db, A.member);
+  await expectOk(db, '最初の半荘の時点で有料なら、卓の行を作る', `select first_offline_table_save($1, $2)`, [A.g, lt]);
+  mark((await one(db, `select opened_paid, started_by from live_tables where id = $1`, [lt])).opened_paid === true, '通信断の卓にも opened_paid が付く');
+  await db.query(`update group_plans set expires_at = now() - interval '1 day' where group_id = $1`, [A.g]);
+  mark((await one(db, `select table_continue_ok($1) as v`, [lt])).v, 'その後プランが切れても、開いた本人はその卓を続けられる');
+  await db.query(`update groups set deleted_at = now() where id = $1`, [A.g]);
+  mark(!(await one(db, `select table_continue_ok($1) as v`, [lt])).v, 'グループが消されたら、続きは書けない（REV-PLAN-059）');
   await as(db, null);
 }
 
@@ -391,7 +442,9 @@ console.log('— 13: 他のグループの混入 —');
   await expectFail(db, '手入力のセッションを同じ client_session_id で二重に作る（REV-PLAN-045）', 'sessions_client_session_id_key',
     `insert into sessions (group_id, client_session_id, played_on, rule_version_id) values ($1, '00000000-0000-0000-0000-000000000045', current_date, $2)`, [A.g, A.rv]);
   await expectFail(db, '所属していない人をプランの枠に入れる', 'group_plan_seats_group_id_user_id_fkey',
-    `insert into group_plan_seats (group_id, user_id) values ($1, $2)`, [A.g, B.second]);
+    `insert into group_plan_seats (plan_id, group_id, user_id) values ($1, $2, $3)`, [A.plan, A.g, B.second]);
+  await expectFail(db, 'B のプランの枠を A のグループの枠として入れる', 'group_plan_seats_plan_id_group_id_fkey',
+    `insert into group_plan_seats (plan_id, group_id, user_id) values ($1, $2, $3)`, [B.plan, A.g, A.newbie]);
   await expectFail(db, 'claim の method に決まっていない値を入れる', 'player_claims_method_check',
     `insert into player_claims (player_id, claimant_user_id, method, status) values ($1, $2, 'editor-link', 'linked')`, [A.pl[3], A.newbie]);
 }
