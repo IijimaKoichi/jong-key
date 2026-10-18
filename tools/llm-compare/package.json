@@ -1,0 +1,9 @@
+{
+  "name": "llm-compare",
+  "private": true,
+  "type": "module",
+  "description": "TBD-011: 同じ半荘の記録で AI 実況の文を比べる（使い捨ての検証用）",
+  "dependencies": {
+    "@anthropic-ai/sdk": "0.131.0"
+  }
+}
