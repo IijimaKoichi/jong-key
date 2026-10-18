@@ -14,7 +14,8 @@ const mark = (ok, name, detail = '') => { results.push(ok); console.log(`${ok ? 
 
 // 判定の関数（本文 §3）。definer=false にすると呼び手の権限で動く（REV-PLAN-031 の再現用）
 const editorFunctions = (definer) => `
-  create function public.can_finalize(g uuid, u uuid) returns bool language sql stable ${definer ? 'security definer' : ''} set search_path = '' as $f$
+  create schema private;
+  create function private.can_finalize(g uuid, u uuid) returns bool language sql stable ${definer ? 'security definer' : ''} set search_path = '' as $f$
     select exists (select 1 from public.group_memberships m where m.group_id = g and m.user_id = u) and (
       exists (select 1 from public.user_entitlements e where e.user_id = u and e.active and e.expires_at > now())
       or exists (
@@ -23,10 +24,10 @@ const editorFunctions = (definer) => `
         where x.user_id = u
           and x.rn <= coalesce((select sum(p.seats) from public.group_plans p where p.group_id = g and p.expires_at > now()), 0)))
   $f$;
-  create function public.can_record(g uuid, u uuid) returns bool language sql stable ${definer ? 'security definer' : ''} set search_path = '' as $f$
-    select public.can_finalize(g, u) or (
+  create function private.can_record(g uuid, u uuid) returns bool language sql stable ${definer ? 'security definer' : ''} set search_path = '' as $f$
+    select private.can_finalize(g, u) or (
       exists (select 1 from public.group_memberships m where m.group_id = g and m.user_id = u and m.is_free_editor)
-      and not exists (select 1 from public.group_memberships m where m.group_id = g and public.can_finalize(g, m.user_id)))
+      and not exists (select 1 from public.group_memberships m where m.group_id = g and private.can_finalize(g, m.user_id)))
   $f$;`;
 
 async function fresh({ withReleaseTrigger = true, naiveRuleTrigger = false, definer = true } = {}) {
@@ -90,7 +91,7 @@ async function fresh({ withReleaseTrigger = true, naiveRuleTrigger = false, defi
         if exists (select 1 from group_memberships m where m.group_id = g.id and m.user_id = u and m.role = 'owner')
            and not exists (select 1 from group_memberships m where m.group_id = g.id and m.user_id <> u and m.role = 'owner') then
           select m.user_id into heir from group_memberships m where m.group_id = g.id and m.user_id <> u
-            order by public.can_finalize(g.id, m.user_id) desc, m.joined_at limit 1;
+            order by private.can_finalize(g.id, m.user_id) desc, m.joined_at limit 1;
           if heir is not null then update group_memberships set role = 'owner' where group_id = g.id and user_id = heir; end if;
         end if;
         if was_free then
@@ -134,8 +135,8 @@ async function expectOk(db, name, q, p = []) {
 }
 const user = async db => (await one(db, `insert into auth.users default values returning id`)).id;
 const count = async (db, q, p = []) => (await one(db, `select (${q})::int as n`, p)).n;
-const fin = async (db, g, u) => (await one(db, `select can_finalize($1, $2) as v`, [g, u])).v;
-const rec = async (db, g, u) => (await one(db, `select can_record($1, $2) as v`, [g, u])).v;
+const fin = async (db, g, u) => (await one(db, `select private.can_finalize($1, $2) as v`, [g, u])).v;
+const rec = async (db, g, u) => (await one(db, `select private.can_record($1, $2) as v`, [g, u])).v;
 
 // 1つのグループの舞台。全種類の子の行を入れる（REV-PLAN-025）。
 // owner=持ち主で無料の1人・newbie=見る人（editor より先に入った。移譲の順を判別させる。F3-7）・editor=個人で課金・member=プランの枠
@@ -354,11 +355,11 @@ for (const definer of [false, true]) {
   await db.query(`delete from group_editor_seats where group_id = $1`, [A.g]);
   await db.exec(`alter table user_entitlements enable row level security;
     create policy own on user_entitlements for select using (user_id = auth.uid());
-    create role app_user; grant usage on schema public, auth to app_user; grant select on all tables in schema public to app_user;
-    grant execute on all functions in schema public, auth to app_user;`);
+    create role app_user; grant usage on schema public, auth, private to app_user; grant select on all tables in schema public to app_user;
+    grant execute on all functions in schema public, auth, private to app_user;`);
   await db.query(`select set_config('app.uid', $1, false)`, [A.owner]);
   await db.exec(`set role app_user`);
-  const v = (await one(db, `select can_record($1, $2) as v`, [A.g, A.owner])).v;
+  const v = (await one(db, `select private.can_record($1, $2) as v`, [A.g, A.owner])).v;
   await db.exec(`reset role`);
   if (definer) mark(v === false, 'security definer なら、持ち主の権限で呼んでも、他人の課金が見えて「無料の1人は打てない」と正しく判定する');
   else mark(v === true, '（再現）呼び手の権限で動く関数だと、他人の課金が見えず、課金者がいるのに無料の1人を「打てる」と誤判定する');
