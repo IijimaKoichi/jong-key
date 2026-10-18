@@ -92,7 +92,7 @@ async function fresh({ withReleaseTrigger = true, naiveRuleTrigger = false } = {
     -- 本文 §3b: take_over_group（グループの行のロック → 持ち主がいないことを確かめる → 呼び手を持ち主に）
     create function take_over_group(g uuid) returns void language plpgsql as $f$
     begin
-      perform 1 from groups where id = g and deleted_at is null for update;
+      perform 1 from groups where id = g for update;  -- 消されたグループでも引き継げる（REV-PLAN-050）
       if not found then raise exception 'group not found'; end if;
       if not exists (select 1 from group_memberships where group_id = g and user_id = auth.uid()) then raise exception 'not a member'; end if;
       if exists (select 1 from group_memberships where group_id = g and role = 'owner') then raise exception 'group already has an owner'; end if;
@@ -240,10 +240,22 @@ console.log('— 19: 持ち主のいないグループを引き継ぐ（DEC-008 
   await expectOk(db, '見る人が［引き継ぐ］を押すと持ち主になれる', `select take_over_group($1)`, [A.g]);
   mark(await isOwner(db, A.g, A.newbie), '引き継いだ人は持ち主');
   await as(db, A.member);
-  await expectFail(db, '持ち主がいるグループは、ほかの人が引き継げない（同時に押しても先の1人だけ）', 'group already has an owner', `select take_over_group($1)`, [A.g]);
+  await expectFail(db, '持ち主がいるグループは、ほかの人が引き継げない（同時に押す場合は §5 の14。試していない）', 'group already has an owner', `select take_over_group($1)`, [A.g]);
   const B = await stage(db, 'B');
   await as(db, B.newbie);
   await expectFail(db, '所属していないグループは引き継げない', 'not a member', `select take_over_group($1)`, [A.g]);
+  await as(db, null);
+}
+{
+  // REV-PLAN-050・F5-2: 持ち主が消して抜けた後、残った所属者が引き継いで戻せる
+  const db = await fresh();
+  const A = await stage(db, 'A');
+  await db.query(`update groups set deleted_at = now() where id = $1`, [A.g]);
+  await db.query(`select delete_account($1)`, [A.owner]);
+  await as(db, A.second);
+  await expectOk(db, '持ち主がいないまま消されたグループも、残った所属者が引き継げる', `select take_over_group($1)`, [A.g]);
+  const o = await one(db, `select role from group_memberships where group_id = $1 and user_id = $2`, [A.g, A.second]);
+  mark(o.role === 'owner', '引き継いだ人は持ち主になり、restore_group を呼べる立場になる');
   await as(db, null);
 }
 
@@ -259,8 +271,18 @@ console.log('— 20: グループは課金者がいる間だけ使える（priva
   mark(await active(), '別の所属者が課金すれば、また使える');
   await db.query(`delete from group_memberships where group_id = $1 and user_id = $2`, [A.g, A.newbie]);
   mark(!(await active()), '課金者がグループを抜けると、グループは使えない（課金はその人に付いたまま）');
+  await db.query(`update user_entitlements set expires_at = now() + interval '30 days', active = false where user_id = $1`, [A.second]);
+  mark(!(await active()), '課金が取り消された（active=false・期限は先）人では、グループは使えない（F5-9）');
   const B = await stage(db, 'B');
   mark((await one(db, `select private.group_active($1) as v`, [B.g])).v && !(await active()), '別のグループの課金者は、このグループを使えるようにしない');
+}
+{
+  // C-52・F5-9: 課金者本人の退会
+  const db = await fresh();
+  const A = await stage(db, 'A');
+  await db.query(`select delete_account($1)`, [A.second]);
+  mark(await count(db, `select count(*) from user_entitlements where user_id = $1`, [A.second]) === 0, '課金者が退会すると、その人の課金の状態の行は cascade で消える');
+  mark(!(await one(db, `select private.group_active($1) as v`, [A.g])).v, '課金者が退会すると、その人が支えていたグループは使えない');
 }
 
 console.log('— 13: 他のグループの混入 —');
@@ -401,6 +423,7 @@ const purge = [
     'hanchan_yakuman', 'hanchan_revisions', 'ai_commentary_usage'];
   const before = {};
   for (const t of tables) before[t] = await count(db, `select count(*) from ${t}`);
+  const personBefore = { ent: await count(db, `select count(*) from user_entitlements`), ja: await count(db, `select count(*) from join_attempts`) };
   await db.query(`update groups set deleted_at = now() where id = $1`, [A.g]);
   let failed = null;
   for (const q of purge) {
@@ -416,6 +439,8 @@ const purge = [
   });
   mark(bad.length === 0, '全部の表で A の行だけが消え（どの表も1行以上あった）、B とプリセットは残る', bad.length ? 'ずれ: ' + bad.join(',') : '');
   mark(await count(db, `select count(*) from rule_versions where id = $1`, [preset]) === 1, 'プリセットの版は残る');
+  const personAfter = { ent: await count(db, `select count(*) from user_entitlements`), ja: await count(db, `select count(*) from join_attempts`) };
+  mark(JSON.stringify(personBefore) === JSON.stringify(personAfter), '人の表（課金の状態・参加の失敗）は、グループの物理削除では消えない（F5-6）', JSON.stringify(personAfter));
   mark(await count(db, `select count(*) from hanchan_seats where hanchan_id = $1`, [B.h]) === 4, 'B の着席は残る');
 }
 

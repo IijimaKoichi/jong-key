@@ -17,12 +17,12 @@
 ✓ 最後の持ち主が退会しても、持ち主は自動で誰にも渡らない（DEC-008 決定4）
 ✓ グループと残りの所属者3人はそのまま
 — 15: 所属の削除・退会による後始末（RPC の経路は試していない。REV-PLAN-026）—
-✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"89d434fb-180e-4f71-9286-63c2923d74e0"}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"8ab1a151-e6dc-42ee-8f1b-85c959f1c2ea"}
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の承認者（持ち主）は残る
-✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の claim の行は残り、申請者はそのまま — {"claimant_user_id":"0f2a2fa2-051d-4eae-b6a7-1f4fd6d79509"}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の claim の行は残り、申請者はそのまま — {"claimant_user_id":"5f708e1b-4bbe-4398-83ff-d54b416ed2c4"}
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: 抜けた人は A の所属者ではない
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の所属は残る
-✓ 退会（delete_account）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"9bc87a19-53eb-4d67-975d-49e54d3891aa"}
+✓ 退会（delete_account）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"46844150-b054-411f-8f28-2d68e7f81273"}
 ✓ 退会（delete_account）: A の claim の承認者（持ち主）は残る
 ✓ 退会（delete_account）: B の claim の行は残り、申請者は NULL — {"claimant_user_id":null}
 ✓ 退会（delete_account）: 抜けた人は A の所属者ではない
@@ -32,14 +32,19 @@
 ✓ グループは持ち主なしで残る
 ✓ 見る人が［引き継ぐ］を押すと持ち主になれる
 ✓ 引き継いだ人は持ち主
-✓ 持ち主がいるグループは、ほかの人が引き継げない（同時に押しても先の1人だけ） — 狙いどおり拒否: group already has an owner
+✓ 持ち主がいるグループは、ほかの人が引き継げない（同時に押す場合は §5 の14。試していない） — 狙いどおり拒否: group already has an owner
 ✓ 所属していないグループは引き継げない — 狙いどおり拒否: not a member
+✓ 持ち主がいないまま消されたグループも、残った所属者が引き継げる
+✓ 引き継いだ人は持ち主になり、restore_group を呼べる立場になる
 — 20: グループは課金者がいる間だけ使える（private.group_active。DEC-008 決定2。5版目）—
 ✓ 持ち主ではない所属者が課金していれば、グループは使える（課金者と持ち主は別の人でよい）
 ✓ 課金者の期限が切れると、グループは使えない
 ✓ 別の所属者が課金すれば、また使える
 ✓ 課金者がグループを抜けると、グループは使えない（課金はその人に付いたまま）
+✓ 課金が取り消された（active=false・期限は先）人では、グループは使えない（F5-9）
 ✓ 別のグループの課金者は、このグループを使えるようにしない
+✓ 課金者が退会すると、その人の課金の状態の行は cascade で消える
+✓ 課金者が退会すると、その人が支えていたグループは使えない
 — 13: 他のグループの混入 —
 ✓ A のセッションの顔ぶれに B の枠を入れる — 狙いどおり拒否: insert or update on table "session_players" violates foreign key constraint "session_players_group_id_player_id_fkey"
 ✓ group_id を B と偽って A のセッションに入れる — 狙いどおり拒否: insert or update on table "session_players" violates foreign key constraint "session_players_session_id_group_id_fkey"
@@ -74,6 +79,7 @@
 ✓ 物理削除は ①既定の版を NULL → ②子から順 → ③版 → ④グループ の順で最後まで通る
 ✓ 全部の表で A の行だけが消え（どの表も1行以上あった）、B とプリセットは残る
 ✓ プリセットの版は残る
+✓ 人の表（課金の状態・参加の失敗）は、グループの物理削除では消えない（F5-6） — {"ent":2,"ja":2}
 ✓ B の着席は残る
 
-67/67 が期待どおり
+73/73 が期待どおり
