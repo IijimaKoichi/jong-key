@@ -26,7 +26,7 @@ const judgeFunctions = `
 
 async function fresh({ withReleaseTrigger = true, naiveRuleTrigger = false } = {}) {
   const db = new PGlite();
-  await db.exec(`create schema auth; create table auth.users (id uuid primary key default gen_random_uuid());
+  await db.exec(`create schema auth; create table auth.users (id uuid primary key default gen_random_uuid(), is_anonymous bool not null default false);
     create function auth.uid() returns uuid language sql stable as $f$ select nullif(current_setting('app.uid', true), '')::uuid $f$;`);
   const sql = readFileSync(draftPath, 'utf8').replace(/^```sql\n|```\n?$/gm, '');
   for (const st of sql.split(/;\s*\n/).map(s => s.trim()).filter(Boolean)) {
@@ -82,7 +82,8 @@ async function fresh({ withReleaseTrigger = true, naiveRuleTrigger = false } = {
       for g in select gr.id from groups gr join group_memberships m on m.group_id = gr.id where m.user_id = u order by gr.id for update of gr loop
         if exists (select 1 from group_memberships m where m.group_id = g.id and m.user_id = u and m.role = 'owner')
            and not exists (select 1 from group_memberships m where m.group_id = g.id and m.user_id <> u and m.role = 'owner') then
-          select m.user_id into heir from group_memberships m where m.group_id = g.id and m.user_id <> u order by m.joined_at limit 1;
+          select m.user_id into heir from group_memberships m join auth.users au on au.id = m.user_id
+            where m.group_id = g.id and m.user_id <> u order by au.is_anonymous, m.joined_at limit 1;  -- 匿名でない人を先に（本文 §4 (3)）
           if heir is not null then update group_memberships set role = 'owner' where group_id = g.id and user_id = heir; end if;
         end if;
       end loop;
@@ -207,6 +208,24 @@ console.log('— 11: 退会（delete_account）—');
   mark(owners.length === 1 && owners[0] === A.member, 'ほかに持ち主がいれば、移譲は起きない（一番古い人が勝手に持ち主にならない）', JSON.stringify(owners.length));
 }
 
+{
+  // REV-PLAN-047: 先に入った匿名の人と、後から入った匿名でない人
+  const db = await fresh();
+  const A = await stage(db, 'A');
+  await db.query(`update auth.users set is_anonymous = true where id = $1`, [A.second]);
+  await db.query(`select delete_account($1)`, [A.owner]);
+  const owners = (await db.query(`select user_id from group_memberships where group_id = $1 and role = 'owner'`, [A.g])).rows.map(r => r.user_id);
+  mark(owners.length === 1 && owners[0] === A.member, '先に入った匿名の人ではなく、後から入った匿名でない人が持ち主になった（REV-PLAN-047）');
+}
+{
+  const db = await fresh();
+  const A = await stage(db, 'A');
+  await db.query(`update auth.users set is_anonymous = true where id in ($1, $2, $3)`, [A.second, A.member, A.newbie]);
+  await db.query(`select delete_account($1)`, [A.owner]);
+  const owners = (await db.query(`select user_id from group_memberships where group_id = $1 and role = 'owner'`, [A.g])).rows.map(r => r.user_id);
+  mark(owners.length === 1 && owners[0] === A.second, '匿名の人しか残らないときは、退会の例外として一番古い匿名の人が持ち主になった（持ち主のいないグループを残さない）');
+}
+
 console.log('— 15: 所属の削除・退会による後始末（RPC の経路は試していない。REV-PLAN-026）—');
 for (const way of ['所属の行の削除（leave_group・remove_member が行う操作）', '退会（delete_account）']) {
   const db = await fresh();
@@ -255,6 +274,9 @@ console.log('— 13: 他のグループの混入 —');
     `update group_players set link_state='linked', linked_user_id = $1 where id = $2`, [B.owner, A.pl[3]]);
   await expectOk(db, '[DB では防がない] B の版を A のセッションに指せる', `update sessions set rule_version_id = $1 where id = $2`, [B.rv, A.s]);
   await expectOk(db, '[DB では防がない] A の既定の版に B の版を指せる', `update groups set default_rule_version_id = $1 where id = $2`, [B.rv, A.g]);
+  await db.query(`insert into sessions (group_id, client_session_id, played_on, rule_version_id, territory_k, algo_version) values ($1, '00000000-0000-0000-0000-000000000045', current_date, $2, 25, '2.1')`, [A.g, A.rv]);
+  await expectFail(db, '手入力のセッションを同じ client_session_id で二重に作る（REV-PLAN-045）', 'sessions_client_session_id_key',
+    `insert into sessions (group_id, client_session_id, played_on, rule_version_id, territory_k, algo_version) values ($1, '00000000-0000-0000-0000-000000000045', current_date, $2, 25, '2.1')`, [A.g, A.rv]);
   await expectFail(db, 'claim の method に決まっていない値を入れる', 'player_claims_method_check',
     `insert into player_claims (player_id, claimant_user_id, method, status) values ($1, $2, 'editor-link', 'linked')`, [A.pl[3], A.newbie]);
 }
