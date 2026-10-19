@@ -3,9 +3,9 @@
     "model": "Claude Haiku 5.5",
     "hanchan": "h1-yakuman",
     "run": 1,
-    "ms": 2627,
-    "chars": 237,
-    "text": "ハルが南2局の四暗刻ツモ16000オールで一気に局面をひっくり返し、62300点でのトップ独走となった半荘です。東2局にリンの満貫直撃を受けて一時ラス目に沈んだハルが、役満一撃で流れを掴んだ展開が見どころでした。東1局のアオイのリーチツモ、ソラの3900和了と序盤は点数が細かく動き、南3局ではアオイがリンから2000を和了して接戦の中で差をつけました。リンは南4局に親のツモで粘りましたが、最後は11500点の4位となりました。最終順位はハル、ソラ、アオイ、リンの順です。",
+    "ms": 2585,
+    "chars": 197,
+    "text": "ハルの一人旅に見えて、終盤まで順位が入れ替わり続けた半荘でした。東2局にリンの満貫直撃を受けたハルが一時ラス目に沈む展開から、南2局の四暗刻ツモ16000オールで一気にトップへ抜け出しています。南4局にはリンが親のツモ2600オールで粘りを見せましたが、そこから順位は動かず、ハルが62300点で1位、ソラが13400点で2位、アオイが12800点で3位、リンが11500点で4位となりました。",
     "stop": "end_turn",
     "usage": {
       "input_tokens": 840,
@@ -15,7 +15,7 @@
         "ephemeral_5m_input_tokens": 0,
         "ephemeral_1h_input_tokens": 0
       },
-      "output_tokens": 232,
+      "output_tokens": 188,
       "output_tokens_details": {
         "thinking_tokens": 0
       },
@@ -28,9 +28,9 @@
     "model": "Claude Haiku 5.5",
     "hanchan": "h1-yakuman",
     "run": 2,
-    "ms": 2128,
-    "chars": 324,
-    "text": "ハルの四暗刻16000オールが全体を決めた半荘でした。東2局にリンの満貫直撃を受けてラス目に沈んだハルが、南2局の役満で一気にトップへ抜け出しています。東1局のアオイのリーチツモで幕を開け、ソラのアオイからの3900、東4局のハルのツモ(1000・2000)と、各局が小さく点を動かしながら進みました。\n\n見どころは南2局です。親のハルが四暗刻をツモり、16000オールの役満で一気に流れを変えました。その後の南3局でアオイがリンから2000を和了し、南4局はリンが親のツモ(2600オール)で粘りましたが、流れは戻りませんでした。\n\n最終順位はハル62300点の1位、ソラ13400点の2位、アオイ12800点の3位、リン11500点の4位です。",
+    "ms": 2252,
+    "chars": 267,
+    "text": "ハルの四暗刻16000オールが流れを一変させた半荘でした。東2局に満貫を受けて沈んでいたハルが、南2局の役満でトップに躍り出ています。序盤は東1局にアオイのリーチツモで幕を開け、ソラが3900を拾うなど、点棒が細かく動く展開でした。南1局にはソラがリンから5200を和了し、南3局にはアオイがリンから2000を和了するなど、リンが放銃や和了の相手になる場面が多く、苦しい戦いになりました。最後は南4局、リンが親のツモで2600オールを決めて粘りましたが、順位は4位です。最終順位は1位ハル、2位ソラ、3位アオイ、4位リンとなりました。",
     "stop": "end_turn",
     "usage": {
       "input_tokens": 840,
@@ -40,7 +40,7 @@
         "ephemeral_5m_input_tokens": 0,
         "ephemeral_1h_input_tokens": 0
       },
-      "output_tokens": 294,
+      "output_tokens": 259,
       "output_tokens_details": {
         "thinking_tokens": 0
       },
@@ -53,9 +53,34 @@
     "model": "Claude Haiku 5.5",
     "hanchan": "h2-comeback",
     "run": 1,
-    "ms": 1952,
+    "ms": 1939,
+    "chars": 205,
+    "text": "東1局から南4局まで、アオイが流れをつかんだ半荘でした。最後はオーラスの親リーチ対決で、アオイが跳満12000を直撃して2位から逆転トップ。東3局の流局を除けば毎局どこかで点が動き、和了の積み重ねで順位が入れ替わり続けました。南3局はソラの和了の後、リンが連荘の局でツモ和了して差を詰めます。オーラス前にトップだったリンは、直撃で一気に3位へ。最終はアオイ42000点の1位、ソラ2位、リン3位、ハル4位です。",
+    "stop": "end_turn",
+    "usage": {
+      "input_tokens": 857,
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "cache_creation": {
+        "ephemeral_5m_input_tokens": 0,
+        "ephemeral_1h_input_tokens": 0
+      },
+      "output_tokens": 208,
+      "output_tokens_details": {
+        "thinking_tokens": 0
+      },
+      "service_tier": "standard",
+      "inference_geo": "global",
+      "speed": "standard"
+    }
+  },
+  {
+    "model": "Claude Haiku 5.5",
+    "hanchan": "h2-comeback",
+    "run": 2,
+    "ms": 1927,
     "chars": 249,
-    "text": "東1局から南4局まで、各局の結果を追うと、アオイのツモ和了、ソラの和了、リンのツモと、どの局も点数が小刻みに動く展開でした。\n\nオーラスの南4局、アオイが先制リーチをかけると、トップ目のリンが追っかけリーチで応じる構図に。その勝負はアオイがリンから跳満12000を直撃して決着しました。この一撃で2位のアオイが逆転トップです。リンはオーラス前のトップから3位へ後退しました。\n\n最終順位は1位アオイ（42000点）、2位ソラ（21400点）、3位リン（19000点）、4位ハル（17600点）です。",
+    "text": "東一局から南四局まで、アオイが最後に跳満直撃で大逆転して頂点に立った半荘でした。序盤はリンやソラが和了を重ね、局ごとに点棒が大きく動く展開でした。\n\nオーラスの南四局は、先制リーチのアオイに対し、トップ目のリンが追っかけリーチをかける勝負になりました。そこでアオイがリンから12000点を直撃し、2位から一気にトップへ。リンはオーラス直前のトップから3位まで後退しました。\n\n最終順位は、1位アオイ（42000点）、2位ソラ（21400点）、3位リン（19000点）、4位ハル（17600点）です。",
     "stop": "end_turn",
     "usage": {
       "input_tokens": 857,
@@ -65,32 +90,7 @@
         "ephemeral_5m_input_tokens": 0,
         "ephemeral_1h_input_tokens": 0
       },
-      "output_tokens": 231,
-      "output_tokens_details": {
-        "thinking_tokens": 0
-      },
-      "service_tier": "standard",
-      "inference_geo": "global",
-      "speed": "standard"
-    }
-  },
-  {
-    "model": "Claude Haiku 5.5",
-    "hanchan": "h2-comeback",
-    "run": 2,
-    "ms": 2151,
-    "chars": 268,
-    "text": "東一局から南四局までの流れを見ると、今局は最終局の直撃で決まった半荘でした。\n序盤はリンが東一局で7700を和了して先行し、アオイは東二局のツモや南一局の5800で着実に加点していきます。南二局はハルが親のツモで2000オールを決め、南三局はソラが3900で続きました。\nそして迎えたオーラス、先制リーチのアオイに、トップ目のリンが追っかけリーチをかけ、結果はアオイがリンから跳満12000を直撃。2位からの逆転劇となりました。リンはオーラス前のトップから3位へ後退しています。\n最終順位は1位アオイ、2位ソラ、3位リン、4位ハルです。",
-    "stop": "end_turn",
-    "usage": {
-      "input_tokens": 857,
-      "cache_creation_input_tokens": 0,
-      "cache_read_input_tokens": 0,
-      "cache_creation": {
-        "ephemeral_5m_input_tokens": 0,
-        "ephemeral_1h_input_tokens": 0
-      },
-      "output_tokens": 250,
+      "output_tokens": 233,
       "output_tokens_details": {
         "thinking_tokens": 0
       },
@@ -103,9 +103,9 @@
     "model": "Claude Haiku 5.5",
     "hanchan": "h3-quiet",
     "run": 1,
-    "ms": 4509,
-    "chars": 258,
-    "text": "大きな手は出ず、4人が点差を詰め合う接戦の半荘でした。\n\n東1局はソラがリンから1000を和了して先制し、東3局ではアオイがハルから2000を和了して流れをつかみます。東4局はリンが1000オールのツモで応じ、トップ争いに食らいつきました。南1局はハルがソラから1300を和了して反撃し、南3局はソラが700オールのツモで意地を見せます。\n\n迎えた南4局、アオイがハルから1300を和了し、リンを300点かわしてトップに立ちました。最終順位はアオイ、リン、ソラ、ハルの順です。1位と4位の差はわずか1300点でした。",
+    "ms": 2252,
+    "chars": 289,
+    "text": "東場はソラのロンでの1000点から始まり、東3局のアオイの2000点、東4局のリンのツモと、和了が点々と動いた半荘でした。大きな手は出ず、南場に入っても1300点や700点オールの小さな和了が積み重なり、オーラスまで一つの点差を争う展開です。\n\nオーラスの南4局、親のリンが流れを変える前に、アオイがハルから1300点を和了して終わりました。アオイはリンを300点かわしてトップを守り、この接戦を制しています。\n\n最終順位は1位がアオイ（25600点）、2位がリン（25300点）、3位がソラ（24800点）、4位がハル（24300点）。1位と4位の差はわずか1300点でした。",
     "stop": "end_turn",
     "usage": {
       "input_tokens": 755,
@@ -115,9 +115,9 @@
         "ephemeral_5m_input_tokens": 0,
         "ephemeral_1h_input_tokens": 0
       },
-      "output_tokens": 752,
+      "output_tokens": 252,
       "output_tokens_details": {
-        "thinking_tokens": 517
+        "thinking_tokens": 0
       },
       "service_tier": "standard",
       "inference_geo": "global",
@@ -128,9 +128,9 @@
     "model": "Claude Haiku 5.5",
     "hanchan": "h3-quiet",
     "run": 2,
-    "ms": 4385,
-    "chars": 257,
-    "text": "大きな手は出ず、点差の詰まった接戦の半荘となりました。東1局はソラがリンから1000を和了して幕を開け、東3局にはアオイがハルから2000をとって前に出ます。東4局はリンが1000オールのツモで親番を守り、南1局はハルがソラから1300を和了して流れを変えました。南3局はソラが700オールのツモで親を締めくくります。迎えたオーラスの南4局、アオイがハルから1300を和了し、リンを300点かわしてトップを手にしました。最終順位は1位アオイ、2位リン、3位ソラ、4位ハルで、トップとラスの差はわずか1300点です。",
+    "ms": 4122,
+    "chars": 252,
+    "text": "大きな手は出ず、最後まで点差が詰まった接戦の半荘でした。東1局はソラがリンから1000を和了して幕を開け、東3局ではアオイがハルから2000を和了して流れをつかみます。東4局はリンが親のツモで1000オールを決めて一歩前に出ました。南1局はハルがソラから1300を和了して反撃し、南3局はソラが親のツモで700オールを返します。そして南4局、アオイがハルから1300を和了し、リンを300点かわしてトップを奪い切りました。\n順位はアオイ、リン、ソラ、ハルの順です。1位と4位の差はわずか1300点でした。",
     "stop": "end_turn",
     "usage": {
       "input_tokens": 755,
@@ -140,9 +140,9 @@
         "ephemeral_5m_input_tokens": 0,
         "ephemeral_1h_input_tokens": 0
       },
-      "output_tokens": 764,
+      "output_tokens": 744,
       "output_tokens_details": {
-        "thinking_tokens": 533
+        "thinking_tokens": 515
       },
       "service_tier": "standard",
       "inference_geo": "global",
@@ -150,40 +150,40 @@
     }
   },
   {
-    "model": "Gemini 2.5 Flash-Lite",
+    "model": "Gemini 3.5 Flash-Lite",
     "hanchan": "h1-yakuman",
     "run": 1,
-    "error": "404 {\"code\":404,\"message\":\"This model models/gemini-2.5-flash-lite is no longer available to new users. Please update your code to use models/gemini-3.5-flash-lite for the latest features and improvements. We recommend you to use the Interactions API (https://ai.google.dev/gemini-api/docs/get-started).\",\"status\":\"NOT_FOUND\"}"
+    "error": "403 {\"code\":403,\"message\":\"Your project has been denied access. Please contact support.\",\"status\":\"PERMISSION_DENIED\"}"
   },
   {
-    "model": "Gemini 2.5 Flash-Lite",
+    "model": "Gemini 3.5 Flash-Lite",
     "hanchan": "h1-yakuman",
     "run": 2,
-    "error": "404 {\"code\":404,\"message\":\"This model models/gemini-2.5-flash-lite is no longer available to new users. Please update your code to use models/gemini-3.5-flash-lite for the latest features and improvements. We recommend you to use the Interactions API (https://ai.google.dev/gemini-api/docs/get-started).\",\"status\":\"NOT_FOUND\"}"
+    "error": "403 {\"code\":403,\"message\":\"Your project has been denied access. Please contact support.\",\"status\":\"PERMISSION_DENIED\"}"
   },
   {
-    "model": "Gemini 2.5 Flash-Lite",
+    "model": "Gemini 3.5 Flash-Lite",
     "hanchan": "h2-comeback",
     "run": 1,
-    "error": "404 {\"code\":404,\"message\":\"This model models/gemini-2.5-flash-lite is no longer available to new users. Please update your code to use models/gemini-3.5-flash-lite for the latest features and improvements. We recommend you to use the Interactions API (https://ai.google.dev/gemini-api/docs/get-started).\",\"status\":\"NOT_FOUND\"}"
+    "error": "403 {\"code\":403,\"message\":\"Your project has been denied access. Please contact support.\",\"status\":\"PERMISSION_DENIED\"}"
   },
   {
-    "model": "Gemini 2.5 Flash-Lite",
+    "model": "Gemini 3.5 Flash-Lite",
     "hanchan": "h2-comeback",
     "run": 2,
-    "error": "404 {\"code\":404,\"message\":\"This model models/gemini-2.5-flash-lite is no longer available to new users. Please update your code to use models/gemini-3.5-flash-lite for the latest features and improvements. We recommend you to use the Interactions API (https://ai.google.dev/gemini-api/docs/get-started).\",\"status\":\"NOT_FOUND\"}"
+    "error": "403 {\"code\":403,\"message\":\"Your project has been denied access. Please contact support.\",\"status\":\"PERMISSION_DENIED\"}"
   },
   {
-    "model": "Gemini 2.5 Flash-Lite",
+    "model": "Gemini 3.5 Flash-Lite",
     "hanchan": "h3-quiet",
     "run": 1,
-    "error": "404 {\"code\":404,\"message\":\"This model models/gemini-2.5-flash-lite is no longer available to new users. Please update your code to use models/gemini-3.5-flash-lite for the latest features and improvements. We recommend you to use the Interactions API (https://ai.google.dev/gemini-api/docs/get-started).\",\"status\":\"NOT_FOUND\"}"
+    "error": "403 {\"code\":403,\"message\":\"Your project has been denied access. Please contact support.\",\"status\":\"PERMISSION_DENIED\"}"
   },
   {
-    "model": "Gemini 2.5 Flash-Lite",
+    "model": "Gemini 3.5 Flash-Lite",
     "hanchan": "h3-quiet",
     "run": 2,
-    "error": "404 {\"code\":404,\"message\":\"This model models/gemini-2.5-flash-lite is no longer available to new users. Please update your code to use models/gemini-3.5-flash-lite for the latest features and improvements. We recommend you to use the Interactions API (https://ai.google.dev/gemini-api/docs/get-started).\",\"status\":\"NOT_FOUND\"}"
+    "error": "403 {\"code\":403,\"message\":\"Your project has been denied access. Please contact support.\",\"status\":\"PERMISSION_DENIED\"}"
   },
   {
     "model": "Gemini 3.1 Flash-Lite",
