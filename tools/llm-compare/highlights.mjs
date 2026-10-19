@@ -28,6 +28,10 @@ const WEIGHT = {
   bigTsumo: 25,
   closeFinish: 20,
   bigLead: 15,
+  // その日の流れ（半荘をまたぐ）
+  dayLongStreak: 50,
+  dayStreak: 30,
+  dayLeaderChange: 28,
 };
 const BIG_HIT_MIN_CHILD = 8000; // 満貫以上の直撃を拾う
 const BIG_TSUMO_MIN_CHILD = 12000; // ツモは跳満以上
@@ -35,6 +39,7 @@ const CLOSE_FINISH_SPREAD = 5000; // 1位と4位の差がこれ以下なら接�
 const BIG_LEAD_MARGIN = 30000; // 1位と2位の差がこれ以上なら独走
 const RENCHAN_MIN = 3; // 同じ親が続けて和了した回数
 const ALL_LAST_HAND = { wind: 'south', number: 4 }; // オーラスと呼ぶ局（東南戦）
+const LONG_STREAK = 3; // この回数以上の連続トップは重みを上げる
 
 export function handLabel(h) {
   return `${WIND[h.wind] ?? ''}${h.number}局${h.honba > 0 ? `${h.honba}本場` : ''}`;
@@ -51,10 +56,41 @@ function order(points) {
 }
 
 /**
+ * その日の流れ（同じ日の連続トップ・その日の通算トップの入れ替わり）。人は名前で突き合わせる
+ * @param {{names: string[], ranks: number[], scores: number[]}[]} dayRounds 同じ日の回戦を古い順に、今の回戦まで
+ * @returns {{kind: string, weight: number, text: string}[]}
+ */
+export function pickDayHighlights(dayRounds) {
+  const out = [];
+  if (dayRounds.length < 2) return out;
+  const topOf = (r) => r.names[r.ranks.indexOf(1)];
+  const current = dayRounds[dayRounds.length - 1];
+  const top = topOf(current);
+  let streak = 0;
+  for (let i = dayRounds.length - 1; i >= 0 && topOf(dayRounds[i]) === top; i--) streak++;
+  if (streak >= 2) {
+    const kind = streak >= LONG_STREAK ? 'dayLongStreak' : 'dayStreak';
+    out.push({ kind, weight: WEIGHT[kind], text: `${top}がこの日${streak}連続トップ` });
+  }
+  const total = (rounds) => {
+    const sum = {};
+    for (const r of rounds) r.names.forEach((n, i) => { sum[n] = (sum[n] ?? 0) + r.scores[i]; });
+    return Object.keys(sum).sort((a, b) => sum[b] - sum[a])[0];
+  };
+  const before = total(dayRounds.slice(0, -1));
+  const after = total(dayRounds);
+  if (before !== after) {
+    out.push({ kind: 'dayLeaderChange', weight: WEIGHT.dayLeaderChange, text: `この半荘で${after}がこの日の通算トップに（${before}を抜いた）` });
+  }
+  return out;
+}
+
+/**
  * @param {{names: string[], hands: Array<object>, finalPoints: number[], yakuman: Array<object>}} round
+ * @param {{names: string[], ranks: number[], scores: number[]}[]} [dayRounds] 同じ日の回戦（今の回戦まで）。渡せばその日の流れも拾う
  * @returns {{kind: string, weight: number, text: string}[]} 重みの大きい順に最大 MAX_HIGHLIGHTS 件
  */
-export function pickHighlights(round) {
+export function pickHighlights(round, dayRounds = []) {
   const { names, hands, finalPoints } = round;
   const found = [];
   const add = (kind, text) => found.push({ kind, weight: WEIGHT[kind], text });
@@ -142,5 +178,6 @@ export function pickHighlights(round) {
   const lead = finalPoints[top] - finalPoints[finalOrder[1]];
   if (lead >= BIG_LEAD_MARGIN) add('bigLead', `${names[top]}が2位に${lead}点差をつける独走`);
 
+  found.push(...pickDayHighlights(dayRounds));
   return found.sort((a, b) => b.weight - a.weight).slice(0, MAX_HIGHLIGHTS);
 }
