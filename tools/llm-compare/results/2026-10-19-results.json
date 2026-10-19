@@ -3,9 +3,9 @@
     "model": "Claude Haiku 5.5",
     "hanchan": "h1-yakuman",
     "run": 1,
-    "ms": 2585,
-    "chars": 197,
-    "text": "ハルの一人旅に見えて、終盤まで順位が入れ替わり続けた半荘でした。東2局にリンの満貫直撃を受けたハルが一時ラス目に沈む展開から、南2局の四暗刻ツモ16000オールで一気にトップへ抜け出しています。南4局にはリンが親のツモ2600オールで粘りを見せましたが、そこから順位は動かず、ハルが62300点で1位、ソラが13400点で2位、アオイが12800点で3位、リンが11500点で4位となりました。",
+    "ms": 2447,
+    "chars": 196,
+    "text": "ハルが南2局の四暗刻ツモ（16000オール）で一気に勝負を決めた半荘でした。東2局にリンの満貫直撃を受けて一時ラス目に沈んだハルが、役満ひとつで逆転トップに立ちます。東1局のアオイのリーチツモから始まり、ソラとアオイがテンパイを分け合う流れも見どころでした。リンは南4局に親のツモで粘りましたが、4位でゴールです。最終順位はハル、ソラ、アオイ、リンの順で、ソラとアオイの2位争いは僅差でした。",
     "stop": "end_turn",
     "usage": {
       "input_tokens": 840,
@@ -15,7 +15,7 @@
         "ephemeral_5m_input_tokens": 0,
         "ephemeral_1h_input_tokens": 0
       },
-      "output_tokens": 188,
+      "output_tokens": 206,
       "output_tokens_details": {
         "thinking_tokens": 0
       },
@@ -28,9 +28,9 @@
     "model": "Claude Haiku 5.5",
     "hanchan": "h1-yakuman",
     "run": 2,
-    "ms": 2252,
-    "chars": 267,
-    "text": "ハルの四暗刻16000オールが流れを一変させた半荘でした。東2局に満貫を受けて沈んでいたハルが、南2局の役満でトップに躍り出ています。序盤は東1局にアオイのリーチツモで幕を開け、ソラが3900を拾うなど、点棒が細かく動く展開でした。南1局にはソラがリンから5200を和了し、南3局にはアオイがリンから2000を和了するなど、リンが放銃や和了の相手になる場面が多く、苦しい戦いになりました。最後は南4局、リンが親のツモで2600オールを決めて粘りましたが、順位は4位です。最終順位は1位ハル、2位ソラ、3位アオイ、4位リンとなりました。",
+    "ms": 1887,
+    "chars": 213,
+    "text": "東場はアオイのリーチツモで幕を開け、東2局でリンが満貫を直撃し、ハルが一時ラス目に沈む展開でした。そこからの南2局、ハルが四暗刻をツモって16000オールの役満を決め、一気に全員を引き離しました。ハルの逆転劇が光った半荘です。ソラとアオイはテンパイ合戦や小さな和了を重ね、リンは南4局に親のツモで粘りを見せました。最終成績はハル62300点の1位、ソラ13400点の2位、アオイ12800点の3位、リン11500点の4位です。",
     "stop": "end_turn",
     "usage": {
       "input_tokens": 840,
@@ -40,7 +40,7 @@
         "ephemeral_5m_input_tokens": 0,
         "ephemeral_1h_input_tokens": 0
       },
-      "output_tokens": 259,
+      "output_tokens": 210,
       "output_tokens_details": {
         "thinking_tokens": 0
       },
@@ -53,84 +53,59 @@
     "model": "Claude Haiku 5.5",
     "hanchan": "h2-comeback",
     "run": 1,
-    "ms": 1939,
-    "chars": 205,
-    "text": "東1局から南4局まで、アオイが流れをつかんだ半荘でした。最後はオーラスの親リーチ対決で、アオイが跳満12000を直撃して2位から逆転トップ。東3局の流局を除けば毎局どこかで点が動き、和了の積み重ねで順位が入れ替わり続けました。南3局はソラの和了の後、リンが連荘の局でツモ和了して差を詰めます。オーラス前にトップだったリンは、直撃で一気に3位へ。最終はアオイ42000点の1位、ソラ2位、リン3位、ハル4位です。",
-    "stop": "end_turn",
-    "usage": {
-      "input_tokens": 857,
-      "cache_creation_input_tokens": 0,
-      "cache_read_input_tokens": 0,
-      "cache_creation": {
-        "ephemeral_5m_input_tokens": 0,
-        "ephemeral_1h_input_tokens": 0
-      },
-      "output_tokens": 208,
-      "output_tokens_details": {
-        "thinking_tokens": 0
-      },
-      "service_tier": "standard",
-      "inference_geo": "global",
-      "speed": "standard"
-    }
-  },
-  {
-    "model": "Claude Haiku 5.5",
-    "hanchan": "h2-comeback",
-    "run": 2,
-    "ms": 1927,
-    "chars": 249,
-    "text": "東一局から南四局まで、アオイが最後に跳満直撃で大逆転して頂点に立った半荘でした。序盤はリンやソラが和了を重ね、局ごとに点棒が大きく動く展開でした。\n\nオーラスの南四局は、先制リーチのアオイに対し、トップ目のリンが追っかけリーチをかける勝負になりました。そこでアオイがリンから12000点を直撃し、2位から一気にトップへ。リンはオーラス直前のトップから3位まで後退しました。\n\n最終順位は、1位アオイ（42000点）、2位ソラ（21400点）、3位リン（19000点）、4位ハル（17600点）です。",
-    "stop": "end_turn",
-    "usage": {
-      "input_tokens": 857,
-      "cache_creation_input_tokens": 0,
-      "cache_read_input_tokens": 0,
-      "cache_creation": {
-        "ephemeral_5m_input_tokens": 0,
-        "ephemeral_1h_input_tokens": 0
-      },
-      "output_tokens": 233,
-      "output_tokens_details": {
-        "thinking_tokens": 0
-      },
-      "service_tier": "standard",
-      "inference_geo": "global",
-      "speed": "standard"
-    }
-  },
-  {
-    "model": "Claude Haiku 5.5",
-    "hanchan": "h3-quiet",
-    "run": 1,
-    "ms": 2252,
-    "chars": 289,
-    "text": "東場はソラのロンでの1000点から始まり、東3局のアオイの2000点、東4局のリンのツモと、和了が点々と動いた半荘でした。大きな手は出ず、南場に入っても1300点や700点オールの小さな和了が積み重なり、オーラスまで一つの点差を争う展開です。\n\nオーラスの南4局、親のリンが流れを変える前に、アオイがハルから1300点を和了して終わりました。アオイはリンを300点かわしてトップを守り、この接戦を制しています。\n\n最終順位は1位がアオイ（25600点）、2位がリン（25300点）、3位がソラ（24800点）、4位がハル（24300点）。1位と4位の差はわずか1300点でした。",
-    "stop": "end_turn",
-    "usage": {
-      "input_tokens": 755,
-      "cache_creation_input_tokens": 0,
-      "cache_read_input_tokens": 0,
-      "cache_creation": {
-        "ephemeral_5m_input_tokens": 0,
-        "ephemeral_1h_input_tokens": 0
-      },
-      "output_tokens": 252,
-      "output_tokens_details": {
-        "thinking_tokens": 0
-      },
-      "service_tier": "standard",
-      "inference_geo": "global",
-      "speed": "standard"
-    }
-  },
-  {
-    "model": "Claude Haiku 5.5",
-    "hanchan": "h3-quiet",
-    "run": 2,
-    "ms": 4122,
+    "ms": 1795,
     "chars": 252,
-    "text": "大きな手は出ず、最後まで点差が詰まった接戦の半荘でした。東1局はソラがリンから1000を和了して幕を開け、東3局ではアオイがハルから2000を和了して流れをつかみます。東4局はリンが親のツモで1000オールを決めて一歩前に出ました。南1局はハルがソラから1300を和了して反撃し、南3局はソラが親のツモで700オールを返します。そして南4局、アオイがハルから1300を和了し、リンを300点かわしてトップを奪い切りました。\n順位はアオイ、リン、ソラ、ハルの順です。1位と4位の差はわずか1300点でした。",
+    "text": "東1局から南4局まで、記録を見ると各局が小さく動いていく半荘でした。大きな和了が連続したわけではなく、流局を挟みながら点差が少しずつ入れ替わる展開です。\n\nオーラスは、2位のアオイが先制リーチをかけ、トップ目のリンが追っかけリーチで応じる勝負になりました。そして、アオイがリンから跳満12000を直撃し、2位から逆転トップを決めています。リーチ棒2本もアオイのものになりました。\n\n最終順位は、1位アオイ（42000点）、2位ソラ（21400点）、3位リン（19000点）、4位ハル（17600点）です。",
+    "stop": "end_turn",
+    "usage": {
+      "input_tokens": 857,
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "cache_creation": {
+        "ephemeral_5m_input_tokens": 0,
+        "ephemeral_1h_input_tokens": 0
+      },
+      "output_tokens": 230,
+      "output_tokens_details": {
+        "thinking_tokens": 0
+      },
+      "service_tier": "standard",
+      "inference_geo": "global",
+      "speed": "standard"
+    }
+  },
+  {
+    "model": "Claude Haiku 5.5",
+    "hanchan": "h2-comeback",
+    "run": 2,
+    "ms": 2042,
+    "chars": 218,
+    "text": "東1局から南4局まで、アオイが流れを掴み続けた半荘でした。ただ、ソラは南1局でアオイから5800を和了するなど、食らいついて2位をキープしています。\n\nオーラスは、2位のアオイが先制リーチを打ち、トップ目だったリンが追っかけリーチで応じる構図に。その勝負をアオイがリンから跳満12000の直撃で制し、逆転トップを決めました。リンはオーラス前のトップから3位まで後退しています。\n\n最終順位は1位アオイ、2位ソラ、3位リン、4位ハルです。",
+    "stop": "end_turn",
+    "usage": {
+      "input_tokens": 857,
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "cache_creation": {
+        "ephemeral_5m_input_tokens": 0,
+        "ephemeral_1h_input_tokens": 0
+      },
+      "output_tokens": 205,
+      "output_tokens_details": {
+        "thinking_tokens": 0
+      },
+      "service_tier": "standard",
+      "inference_geo": "global",
+      "speed": "standard"
+    }
+  },
+  {
+    "model": "Claude Haiku 5.5",
+    "hanchan": "h3-quiet",
+    "run": 1,
+    "ms": 4088,
+    "chars": 257,
+    "text": "大きな手は出ず、点棒が細かく行き来した接戦の半荘でした。東1局はソラがリンから1000を和了して幕を開け、東3局はアオイがハルから2000を和了して流れをつかみます。東4局はリンが親のツモで1000オールを決め、南1局はハルがソラから1300を和了して追い上げました。南2局は全員テンパイの流局、南3局はソラが親のツモで700オールを決めています。迎えた南4局、アオイがハルから1300を和了し、リンを300点かわしてトップを守りました。最終順位はアオイ、リン、ソラ、ハルの順で、1位と4位の差は1300点でした。",
     "stop": "end_turn",
     "usage": {
       "input_tokens": 755,
@@ -140,9 +115,9 @@
         "ephemeral_5m_input_tokens": 0,
         "ephemeral_1h_input_tokens": 0
       },
-      "output_tokens": 744,
+      "output_tokens": 753,
       "output_tokens_details": {
-        "thinking_tokens": 515
+        "thinking_tokens": 521
       },
       "service_tier": "standard",
       "inference_geo": "global",
@@ -150,75 +125,154 @@
     }
   },
   {
-    "model": "Gemini 3.5 Flash-Lite",
-    "hanchan": "h1-yakuman",
-    "run": 1,
-    "error": "403 {\"code\":403,\"message\":\"Your project has been denied access. Please contact support.\",\"status\":\"PERMISSION_DENIED\"}"
-  },
-  {
-    "model": "Gemini 3.5 Flash-Lite",
-    "hanchan": "h1-yakuman",
-    "run": 2,
-    "error": "403 {\"code\":403,\"message\":\"Your project has been denied access. Please contact support.\",\"status\":\"PERMISSION_DENIED\"}"
-  },
-  {
-    "model": "Gemini 3.5 Flash-Lite",
-    "hanchan": "h2-comeback",
-    "run": 1,
-    "error": "403 {\"code\":403,\"message\":\"Your project has been denied access. Please contact support.\",\"status\":\"PERMISSION_DENIED\"}"
-  },
-  {
-    "model": "Gemini 3.5 Flash-Lite",
-    "hanchan": "h2-comeback",
-    "run": 2,
-    "error": "403 {\"code\":403,\"message\":\"Your project has been denied access. Please contact support.\",\"status\":\"PERMISSION_DENIED\"}"
-  },
-  {
-    "model": "Gemini 3.5 Flash-Lite",
-    "hanchan": "h3-quiet",
-    "run": 1,
-    "error": "403 {\"code\":403,\"message\":\"Your project has been denied access. Please contact support.\",\"status\":\"PERMISSION_DENIED\"}"
-  },
-  {
-    "model": "Gemini 3.5 Flash-Lite",
+    "model": "Claude Haiku 5.5",
     "hanchan": "h3-quiet",
     "run": 2,
-    "error": "403 {\"code\":403,\"message\":\"Your project has been denied access. Please contact support.\",\"status\":\"PERMISSION_DENIED\"}"
+    "ms": 4128,
+    "chars": 211,
+    "text": "大きな手は出ず、点棒が細かく動いた接戦の半荘でした。東1局はソラがリンから1000を和了し、東3局はアオイがハルから2000を和了しました。東4局はリンが1000オールのツモで応じ、南3局はソラが親の700オールツモで存在感を示しています。注目はオーラスの南4局で、アオイがハルから1300を和了し、リンを300点かわしてトップを手にしました。最後まで1位と4位の差は1300点で、順位はアオイ、リン、ソラ、ハルの順です。",
+    "stop": "end_turn",
+    "usage": {
+      "input_tokens": 755,
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "cache_creation": {
+        "ephemeral_5m_input_tokens": 0,
+        "ephemeral_1h_input_tokens": 0
+      },
+      "output_tokens": 701,
+      "output_tokens_details": {
+        "thinking_tokens": 508
+      },
+      "service_tier": "standard",
+      "inference_geo": "global",
+      "speed": "standard"
+    }
   },
   {
-    "model": "Gemini 3.1 Flash-Lite",
+    "model": "GPT-6 luna",
     "hanchan": "h1-yakuman",
     "run": 1,
-    "error": "403 {\"code\":403,\"message\":\"Your project has been denied access. Please contact support.\",\"status\":\"PERMISSION_DENIED\"}"
+    "ms": 7903,
+    "chars": 267,
+    "text": "ハルが東2局にリンの満貫を受けて一時ラス目となるも、南2局の役満で一気にトップへ。序盤から親のツモや直撃が続き、局ごとに展開が動く半荘となりました。\n\n東1局はアオイがリーチツモで親の連荘、続く局ではソラがアオイから和了。東2局にはリンがハルから満貫を直撃し、ハルは苦しい位置に立たされます。流局を挟み、南1局ではソラが5200を和了。そして南2局、親のハルが四暗刻をツモ、16000オールの役満で大きく抜け出しました。南4局はリンも親のツモで粘りましたが、順位を上げるには届かず。1位ハル、2位ソラ、3位アオイ、4位リンで終了です。",
+    "stop": "completed",
+    "usage": {
+      "input_tokens": 705,
+      "input_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 0
+      },
+      "output_tokens": 341,
+      "output_tokens_details": {
+        "reasoning_tokens": 106
+      },
+      "total_tokens": 1046
+    }
   },
   {
-    "model": "Gemini 3.1 Flash-Lite",
+    "model": "GPT-6 luna",
     "hanchan": "h1-yakuman",
     "run": 2,
-    "error": "403 {\"code\":403,\"message\":\"Your project has been denied access. Please contact support.\",\"status\":\"PERMISSION_DENIED\"}"
+    "ms": 8973,
+    "chars": 244,
+    "text": "東場はアオイのリーチツモで幕を開け、リンの満貫直撃やハルのツモも飛び出す展開。南場ではソラ、アオイも和了し、各者の動きが続きました。最大の見どころは南2局。東2局にリンの満貫を受けて一時ラス目だったハルが、親で四暗刻をツモり16000オール。ここから一気にトップへ駆け上がりました。南4局はリンが親ツモで粘りましたが、順位は変わらず。1位ハル62300点（+72.3）、2位ソラ13400点（-6.6）、3位アオイ12800点（-27.2）、4位リン11500点（-38.5）で終了です。",
+    "stop": "completed",
+    "usage": {
+      "input_tokens": 705,
+      "input_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 0
+      },
+      "output_tokens": 517,
+      "output_tokens_details": {
+        "reasoning_tokens": 311
+      },
+      "total_tokens": 1222
+    }
   },
   {
-    "model": "Gemini 3.1 Flash-Lite",
+    "model": "GPT-6 luna",
     "hanchan": "h2-comeback",
     "run": 1,
-    "error": "403 {\"code\":403,\"message\":\"Your project has been denied access. Please contact support.\",\"status\":\"PERMISSION_DENIED\"}"
+    "ms": 5018,
+    "chars": 266,
+    "text": "序盤はリンの7700、アオイのツモ、ソラの2000など、各者が和了を重ねる展開。東3局は全員ノーテンで流局し、南場ではアオイの5800やハルの親ツモ2000オールも飛び出しました。南3局はソラの3900のあと、連荘でリンがツモ。勝負を決めたのは南4局、2位のアオイとトップ目のリンによるリーチ対決です。アオイがリンから跳満12000を直撃し、リーチ棒2本も加えて逆転トップ。オーラス前にトップだったリンは3位まで後退しました。最終順位は、1位アオイ42000点、2位ソラ21400点、3位リン19000点、4位ハル17600点です。",
+    "stop": "completed",
+    "usage": {
+      "input_tokens": 710,
+      "input_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 0
+      },
+      "output_tokens": 310,
+      "output_tokens_details": {
+        "reasoning_tokens": 97
+      },
+      "total_tokens": 1020
+    }
   },
   {
-    "model": "Gemini 3.1 Flash-Lite",
+    "model": "GPT-6 luna",
     "hanchan": "h2-comeback",
     "run": 2,
-    "error": "403 {\"code\":403,\"message\":\"Your project has been denied access. Please contact support.\",\"status\":\"PERMISSION_DENIED\"}"
+    "ms": 7147,
+    "chars": 281,
+    "text": "序盤はリンの7700、アオイのツモ、ソラの2000と、それぞれが和了を重ねる展開。南場ではアオイが5800を決め、ハルも親ツモで2000オール。ソラの3900に続き、リンもツモで加点して、オーラスをトップ目で迎えます。ここで2位のアオイが先制リーチ、リンも追っかけリーチ。勝負の行方は、アオイがリンから跳満12000を直撃し、リーチ棒2本も加えて逆転トップ。リンはトップから3位へと順位を落としました。最終順位は、1位アオイ42000点（+52.0）、2位ソラ21400点（+1.4）、3位リン19000点（-21.0）、4位ハル17600点（-32.4）です。",
+    "stop": "completed",
+    "usage": {
+      "input_tokens": 710,
+      "input_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 0
+      },
+      "output_tokens": 374,
+      "output_tokens_details": {
+        "reasoning_tokens": 150
+      },
+      "total_tokens": 1084
+    }
   },
   {
-    "model": "Gemini 3.1 Flash-Lite",
+    "model": "GPT-6 luna",
     "hanchan": "h3-quiet",
     "run": 1,
-    "error": "403 {\"code\":403,\"message\":\"Your project has been denied access. Please contact support.\",\"status\":\"PERMISSION_DENIED\"}"
+    "ms": 6068,
+    "chars": 223,
+    "text": "大きな手が出ないまま、小さな和了とテンパイ流局が重なり、最後まで点差の詰まった半荘となりました。1位と4位の差は1300点です。東場はソラの1000、アオイの2000、リンの親ツモ1000オールなど、各所で点が動きます。南場もハルの1300、ソラの親ツモ700オールと続き、南2局は全員テンパイで流局。迎えたオーラス、アオイがハルから1300を和了し、リンを300点かわしてトップを決めました。順位は1位アオイ、2位リン、3位ソラ、4位ハルです。",
+    "stop": "completed",
+    "usage": {
+      "input_tokens": 635,
+      "input_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 0
+      },
+      "output_tokens": 466,
+      "output_tokens_details": {
+        "reasoning_tokens": 280
+      },
+      "total_tokens": 1101
+    }
   },
   {
-    "model": "Gemini 3.1 Flash-Lite",
+    "model": "GPT-6 luna",
     "hanchan": "h3-quiet",
     "run": 2,
-    "error": "403 {\"code\":403,\"message\":\"Your project has been denied access. Please contact support.\",\"status\":\"PERMISSION_DENIED\"}"
+    "ms": 7560,
+    "chars": 273,
+    "text": "大きな手が出ないまま、小さな和了と流局が重なり、最後まで接戦となった半荘でした。東2局はハルだけがテンパイで流局、南2局は全員テンパイで流局と、手が進みながらも決着のつかない局が続きます。東場ではソラがリンから1000、アオイがハルから2000を和了。リンは東4局に親のツモで1000オール、ソラも南3局に親のツモで700オールを決めました。南1局にはハルがソラから1300。そして南4局、オーラスでアオイがハルから1300を和了し、リンを300点かわしてトップに立ちました。最終順位はアオイ、リン、ソラ、ハル。1位と4位の差も1300点でした。",
+    "stop": "completed",
+    "usage": {
+      "input_tokens": 635,
+      "input_tokens_details": {
+        "cache_write_tokens": 0,
+        "cached_tokens": 0
+      },
+      "output_tokens": 536,
+      "output_tokens_details": {
+        "reasoning_tokens": 313
+      },
+      "total_tokens": 1171
+    }
   }
 ]
