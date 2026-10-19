@@ -3,7 +3,8 @@
 // 入力は tracker の局ログ（docs/30_データ仕様/34_局ログデータモデル.md）を席の名前つきにした形（normalize は count-highlights.mjs）。
 
 const WIND = { east: '東', south: '南', west: '西', north: '北' };
-const MAX_HIGHLIGHTS = 3;
+const MAX_HIGHLIGHTS = 3; // 半荘の中の見どころ
+const MAX_DAY_HIGHLIGHTS = 1; // その日の流れは別の枠（本人・2026-10-19）
 
 // 点の名前（本場・供託を含まない打点。子／親）
 const LIMIT_NAMES = [
@@ -88,7 +89,7 @@ export function pickDayHighlights(dayRounds) {
 /**
  * @param {{names: string[], hands: Array<object>, finalPoints: number[], yakuman: Array<object>}} round
  * @param {{names: string[], ranks: number[], scores: number[]}[]} [dayRounds] 同じ日の回戦（今の回戦まで）。渡せばその日の流れも拾う
- * @returns {{kind: string, weight: number, text: string}[]} 重みの大きい順に最大 MAX_HIGHLIGHTS 件
+ * @returns {{kind: string, weight: number, text: string}[]} 半荘の中の見どころを重みの大きい順に最大 MAX_HIGHLIGHTS 件、続けてその日の流れを最大 MAX_DAY_HIGHLIGHTS 件
  */
 export function pickHighlights(round, dayRounds = []) {
   const { names, hands, finalPoints } = round;
@@ -178,6 +179,7 @@ export function pickHighlights(round, dayRounds = []) {
   const lead = finalPoints[top] - finalPoints[finalOrder[1]];
   if (lead >= BIG_LEAD_MARGIN) add('bigLead', `${names[top]}が2位に${lead}点差をつける独走`);
 
-  found.push(...pickDayHighlights(dayRounds));
-  return found.sort((a, b) => b.weight - a.weight).slice(0, MAX_HIGHLIGHTS);
+  const inRound = found.sort((a, b) => b.weight - a.weight).slice(0, MAX_HIGHLIGHTS);
+  const day = pickDayHighlights(dayRounds).sort((a, b) => b.weight - a.weight).slice(0, MAX_DAY_HIGHLIGHTS);
+  return [...inRound, ...day];
 }

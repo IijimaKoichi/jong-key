@@ -51,5 +51,5 @@ for (const round of all) {
   lines.push(`- ${round.date} 第${round.n}回戦（${round.hands.length}局）: ${hl.length ? hl.map((h) => `［${h.kind}］${h.text}`).join(' ／ ') : '見どころなし'}`);
 }
 console.log(`回戦 ${rounds.length}・局 ${hands.length}・見どころの無い回戦 ${none}（その日の流れを入れる前は ${noneWithoutDay}）`);
-console.log('種類ごと（上位3件に入った数）:', JSON.stringify(kinds));
+console.log('種類ごと（枠に入った数。半荘の中3件＋その日の流れ1件）:', JSON.stringify(kinds));
 console.log(lines.join('\n'));
