@@ -72,7 +72,8 @@ async function callGemini(model, text) {
 const MODELS = [
   { name: 'Claude Haiku 5.5', id: 'claude-haiku-5-5', key: 'ANTHROPIC_API_KEY', call: callClaude },
   { name: 'GPT-6 luna', id: 'gpt-6-luna', key: 'OPENAI_API_KEY', call: callOpenAI },
-  { name: 'Gemini 2.5 Flash-Lite', id: 'gemini-2.5-flash-lite', key: 'GEMINI_API_KEY', call: callGemini },
+  // gemini-2.5-flash-lite は新しい利用者には使えない（2026-10-19 に 404。案内は 3.5 Flash-Lite）
+  { name: 'Gemini 3.5 Flash-Lite', id: 'gemini-3.5-flash-lite', key: 'GEMINI_API_KEY', call: callGemini },
   { name: 'Gemini 3.1 Flash-Lite', id: 'gemini-3.1-flash-lite', key: 'GEMINI_API_KEY', call: callGemini },
 ];
 
