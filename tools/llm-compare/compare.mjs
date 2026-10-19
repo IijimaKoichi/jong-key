@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import Anthropic from '@anthropic-ai/sdk';
 
-const RUNS = 2;
+const RUNS = 3;
 const MAX_TOKENS = 16000;
 const SYSTEM = fs.readFileSync('./prompt.md', 'utf8');
 const DATA = JSON.parse(fs.readFileSync('./hanchans.json', 'utf8'));
@@ -20,10 +20,38 @@ function scoreTable(final) {
   });
 }
 
+const START_POINTS = 25000;
+
+// 点の多い順。同点は席の順（東から）
+function standings(h, pts) {
+  const seatOrder = ['東', '南', '西', '北'].map((w) => h.seats[w]);
+  return [...seatOrder].sort((a, b) => pts[b] - pts[a] || seatOrder.indexOf(a) - seatOrder.indexOf(b));
+}
+
+function fmtStandings(order, pts) {
+  return order.map((name, i) => `${i + 1}位 ${name} ${pts[name]}点`).join('・');
+}
+
+// 和了した人・放銃した人・連荘・局の後のトップ・オーラス前の順位は、プログラムが記録から出して渡す（判定はプログラム）
 function userText(h) {
-  const lines = [`席: 東 ${h.seats['東']}・南 ${h.seats['南']}・西 ${h.seats['西']}・北 ${h.seats['北']}`, '', '局の記録:'];
-  for (const k of h.hands) lines.push(`- ${k.round}（親 ${k.dealer}）: ${k.result}`);
+  const pts = Object.fromEntries(DATA.players.map((p) => [p, START_POINTS]));
+  const lines = [`席: 東 ${h.seats['東']}・南 ${h.seats['南']}・西 ${h.seats['西']}・北 ${h.seats['北']}`, '', '局の記録（局の後のトップは、その局が終わった時点の1位）:'];
+  let beforeLast = null;
+  h.hands.forEach((k, i) => {
+    if (i === h.hands.length - 1) beforeLast = { order: standings(h, pts), pts: { ...pts } };
+    for (const [p, v] of Object.entries(k.delta)) pts[p] += v;
+    const who = k.winner ? `和了 ${k.winner}（${k.loser ? `${k.loser}から` : 'ツモ'}）` : '和了なし（流局）';
+    const top = standings(h, pts)[0];
+    lines.push(`- ${k.round}${k.renchan ? '・連荘' : ''}（親 ${k.dealer}）: ${k.result}。${who}。局の後のトップ ${top}`);
+  });
+  const finalOrder = standings(h, pts);
+  lines.push('', `オーラス前の順位: ${fmtStandings(beforeLast.order, beforeLast.pts)}`);
   lines.push('', '最終の順位:', ...scoreTable(h.final).map((s) => `- ${s}`));
+  const moves = finalOrder.map((name, i) => {
+    const before = beforeLast.order.indexOf(name) + 1;
+    return before === i + 1 ? `${name} ${before}位のまま` : `${name} ${before}位→${i + 1}位`;
+  });
+  lines.push('', `オーラスでの順位の動き: ${moves.join('・')}`);
   lines.push('', '見どころ（卓モードの局の記録から拾ったもの）:', ...h.highlights.map((s) => `- ${s}`));
   lines.push('', 'この半荘の実況を書いてください。');
   return lines.join('\n');
@@ -95,7 +123,8 @@ for (const m of MODELS) {
   }
 }
 
-const stamp = new Date().toLocaleDateString('sv-SE'); // 手元の日付（YYYY-MM-DD）
+const now = new Date();
+const stamp = `${now.toLocaleDateString('sv-SE')}-${now.toTimeString().slice(0, 5).replace(':', '')}`; // 手元の日時（YYYY-MM-DD-HHMM）。回すたびに別のファイル
 fs.writeFileSync(`./results/${stamp}-results.json`, JSON.stringify(results, null, 2));
 const md = [`# 実況の比べ（${stamp}）`, ''];
 for (const h of DATA.hanchans) {

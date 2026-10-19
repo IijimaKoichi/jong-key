@@ -5,14 +5,15 @@
 - 記録: `hanchans.json`（架空。名前も架空。点の合計は検算済み）
 - 指示文: `prompt.md`
 - 鍵は**環境変数からだけ**読む。ファイルに書かない（`.env` も使わない）。無い社は飛ばす
-- 費用の見込み: 4モデル × 3半荘 × 2回 で約 ¥9（`docs/00_プロジェクト管理/08_費用の見積もり.md`）
+- 1モデルにつき 3半荘 × 3回。実際の量は1回 入力 600〜900・出力 200〜550 トークンで、1回 ¥0.1 未満（`docs/00_プロジェクト管理/08_費用の見積もり.md` §7）
+- 和了した人・放銃した人・連荘・局の後のトップ・オーラス前の順位と順位の動きは、スクリプトが記録から出して渡す（判定はプログラム）
 
 ```
 cd tools/llm-compare
 npm install
-# PowerShell の例（鍵は自分で入れる。履歴に残したくなければ Read-Host -AsSecureString などで）
-$env:ANTHROPIC_API_KEY = "..."; $env:OPENAI_API_KEY = "..."; $env:GEMINI_API_KEY = "..."
+# 次の行を実行し、「…の鍵:」と出たところで貼り付けて Enter（コマンドの行に貼らない）
+$env:ANTHROPIC_API_KEY = Read-Host "Anthropic の鍵" -MaskInput
 node compare.mjs
 ```
 
-結果は `results/<日付>-results.md`（文と使った量）と `.json`。鍵は書き出さない。
+結果は `results/<日付>-<時刻>-results.md`（回すたびに別のファイル）（文と使った量）と `.json`。鍵は書き出さない。
