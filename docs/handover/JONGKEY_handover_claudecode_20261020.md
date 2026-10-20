@@ -44,3 +44,10 @@
 - **次の一手**: (10) の答えを反映 → `検証/rev3_postgres_scenarios.mjs` に §5 の22 のシナリオを足して流す
 
 - 本人が (10) に「案Aで」→ **DEC-032**（清算された日の中のゴミ箱は30日の時計を止め、清算を解いた時から数え直す）。rev.3 §3d・連鎖の表・`sessions.reopened_at`・棚卸し表 D-35・LEDGER の F7-2 に反映。本人に聞くことは今は無い
+
+## 追記（2026-10-21・7版目の検証）
+
+- 本人「次いこう」→ `検証/rev3_postgres_scenarios.mjs` を7版目に合わせ（舞台に `session_events`・`ai_commentary_hanchans`・`ended_at`・`ai_commentary_usage.kind`。物理削除の順に新しい表）、§5 の22 のシナリオを「22」として足した。PGlite 0.5.8 で **160/160** [VERIFIED]（結果は `rev3_postgres_result.txt`）
+- 流す途中で設計の穴を1つ見つけて直した: `sessions` の `check (closed_by is null or closed_kind = 'manual')` は、清算を解いて `closed_kind` が NULL になると比較が NULL で通ってしまう → `coalesce(closed_kind = 'manual', false)`
+- 試していないこと: 並行（§5 の14）・RPC の経路・Supabase Cron（§5 の21）。どれも Supabase のプロジェクトを作るとき
+- **次の一手**: 本人に聞くことは無い。残る未決は TBD-015（(2)〜(9)・(11)）・TBD-016 (2)〜(4)・TBD-017。Supabase のプロジェクトを作るなら §5 の10・14・17・21 から

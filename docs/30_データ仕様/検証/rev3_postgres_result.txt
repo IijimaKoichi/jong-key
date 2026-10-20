@@ -17,12 +17,12 @@
 ✓ 最後の持ち主が退会しても、持ち主は自動で誰にも渡らない（DEC-008 決定4）
 ✓ グループと残りの所属者3人はそのまま
 — 15: 所属の削除・退会による後始末（RPC の経路は試していない。REV-PLAN-026）—
-✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"303f4cbb-14b9-456e-841c-da0b72121f05"}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"636b82a8-1c9c-4635-83d7-80c316418607"}
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の承認者（持ち主）は残る
-✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の claim の行は残り、申請者はそのまま — {"claimant_user_id":"bbed1954-3db4-49ab-9be0-fef50c28e59f"}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の claim の行は残り、申請者はそのまま — {"claimant_user_id":"4e23d177-3d33-49fd-87ae-1d49ea0e13aa"}
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: 抜けた人は A の所属者ではない
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の所属は残る
-✓ 退会（delete_account）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"237f1b93-fd44-4c25-a6be-cee334b05fa3"}
+✓ 退会（delete_account）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"18e85b4f-bf90-4ac1-870a-4616e145b542"}
 ✓ 退会（delete_account）: A の claim の承認者（持ち主）は残る
 ✓ 退会（delete_account）: B の claim の行は残り、申請者は NULL — {"claimant_user_id":null}
 ✓ 退会（delete_account）: 抜けた人は A の所属者ではない
@@ -110,5 +110,70 @@
 ✓ プリセットの版は残る
 ✓ 人の表（課金の状態・参加の失敗）は、グループの物理削除では消えない（F5-6） — {"ent":2,"ja":2}
 ✓ B の着席は残る
+— 22: 7版目の CHECK（DEC-024・027・028・F7-12）—
+✓ 清算の時刻だけ付けて種類を付けないと止まる — 狙いどおり拒否: new row for relation "sessions" violates check constraint "sessions_check"
+✓ 手で清算（時刻・種類・押した人）は通る
+✓ 清算を解くときに押した人を残すと止まる（解いたら外す） — 狙いどおり拒否: new row for relation "sessions" violates check constraint "sessions_check1"
+✓ 清算を解く（3つとも外し、reopened_at を付ける）は通る
+✓ 自動清算に押した人を付けると止まる — 狙いどおり拒否: new row for relation "sessions" violates check constraint "sessions_check1"
+✓ 日: 消した人だけ付けて消した時刻を付けないと止まる — 狙いどおり拒否: new row for relation "sessions" violates check constraint "sessions_check2"
+✓ 半荘: 消した人だけ付けて消した時刻を付けないと止まる — 狙いどおり拒否: new row for relation "hanchans" violates check constraint "hanchans_check"
+✓ 半荘の打ち終えた時刻は必須（C7-5・F7-6） — 狙いどおり拒否: null value in column "ended_at" of relation "hanchans" violates not-null constraint
+✓ 和了の局に途中流局の種類を付けると止まる — 狙いどおり拒否: new row for relation "hands" violates check constraint "hands_check"
+✓ 途中流局の局に種類が無いと止まる（DEC-027） — 狙いどおり拒否: new row for relation "hands" violates check constraint "hands_check"
+✓ 途中流局の局に種類（九種九牌）を付けると通る
+✓ 途中流局の種類は決めた5つだけ — 狙いどおり拒否: new row for relation "hands" violates check constraint "hands_abort_kind_check"
+✓ 賞の単位 P（p）は入る（DEC-023）
+✓ 賞の単位は p・pt・chip だけ — 狙いどおり拒否: new row for relation "hanchan_awards" violates check constraint "hanchan_awards_unit_check"
+✓ 実況は1半荘1行（on conflict do nothing で2本目は確保できない。C7-4）
+✓ 2本目の確保は前の行を変えない
+— 22: 7版目の列も退会で NULL（F7 の自己チェック #1）—
+✓ 清算した人・消した人・記録の人の退会が通る
+✓ closed_by・sessions.deleted_by・hanchans.deleted_by・session_events.actor_user_id が NULL — {"s":0,"h":0,"e":0}
+✓ ゴミ箱の日はゴミ箱のまま残る（消した時刻は残る）
+— 22: 自動清算（DEC-028 決定1・§3d）—
+✓ 翌朝6時 JST は UTC で前日の21時
+✓ ①の前（翌朝 5:59 JST）は清算しない
+✓ ①ちょうど（6:00 JST）・最後の保存から8時間なら清算する
+✓ 夜中3時まで打った日は 6:00 では清算しない（②の前）
+✓ 8:59 も清算しない
+✓ 9:00（最後の保存から6時間）で清算する
+✓ DB の時間帯を変えても同じ結果（C7-7）
+✓ 半荘が全部ゴミ箱の日（0件の日）は清算しない（F7-15）
+✓ ゴミ箱の日は清算しない
+✓ 消されたグループの日は清算しない
+✓ 仕事の1件が清算する
+✓ 自動の清算は closed_kind=auto・押した人は NULL — {"closed_kind":"auto","closed_by":null}
+✓ 変更の記録に auto-closed が1行
+✓ 2回目は何もしない（記録も増えない）
+— 22: 清算の後に届いた半荘（DEC-030）—
+✓ 対局日の0時 JST より前に打った半荘は受けない
+✓ 対局日の0時 JST ちょうどは受ける
+✓ 日をまたいで夜中に打ち終えた半荘（清算より前）は受ける
+✓ 清算の時刻ちょうどに打ち終えた半荘は受けない
+✓ 受けた時刻より未来の打ち終えた時刻は受けない（端末の時計が進んでいる）
+✓ 5分以内の進みは受ける
+✓ 清算を解いている間は「後から届いた」にならない（普通の保存）
+✓ 解いてまた清算した日は、1回目と2回目の間に打った半荘も受ける（最後の清算で見る＝F7-7）
+— 22: 清算を解ける人（DEC-029）—
+✓ サークルプランが期限内: 持ち主は解ける・卓を開いた人（持ち主でない）は解けない
+✓ プランが無い: 卓を開いた人だけが解ける（持ち主・ほかの人は解けない）
+✓ 手入力の日: その日を作った人が解ける（持ち主でなくなっていても）
+✓ 作った人が抜けた日: 持ち主が代わりに解ける・抜けた人は解けない
+✓ 卓を開いた人が退会した日（started_by が NULL）: 持ち主が解ける
+— 22: ゴミ箱と30日（DEC-028 決定3・DEC-032）—
+✓ 清算していない日: 消してから30日で完全に消してよい
+✓ 清算された日の中のゴミ箱は、30日を過ぎても消さない（時計を止める＝DEC-032）
+✓ 清算を解いたら、その時から30日を数え直す
+✓ 半荘の番号はサーバが付け、ゴミ箱の半荘の番号を使い回さない（F7-3）
+— 22: ゴミ箱の完全削除の順（§3 の連鎖の表）—
+✓ 半荘を子より先に消すと外部キーで止まる — 狙いどおり拒否: update or delete on table "hanchans" violates foreign key constraint "hanchan_seats_hanchan_id_session_id_fkey" on table "hanchan_seats"
+✓ 半荘は 役満 → 局の子 → 局 → 賞 → 着席 → 訂正の記録・実況の行 → 半荘 の順で消せる
+✓ 半荘だけ消したときは、日の変更の記録は残る
+✓ 半荘を消した後に purged を残せる
+✓ 日を記録より先に消すと外部キーで止まる — 狙いどおり拒否: update or delete on table "sessions" violates foreign key constraint "session_players_session_id_group_id_fkey" on table "session_players"
+✓ 卓を日より先に消すと外部キーで止まる — 狙いどおり拒否: update or delete on table "live_tables" violates foreign key constraint "sessions_live_table_id_group_id_fkey" on table "sessions"
+✓ 日は 変更の記録 → 顔ぶれ → 日 → 卓 の順で消せる
+✓ 日を消した後は、その日の purged を残せない（記録は残らない＝F7-1） — 狙いどおり拒否: insert or update on table "session_events" violates foreign key constraint "session_events_session_id_group_id_fkey"
 
-102/102 が期待どおり
+160/160 が期待どおり
