@@ -44,3 +44,18 @@
 ## ブロッカー
 
 - 無し。本人に聞くことは今は無い（12項目と追加の3点は全部答えをもらった）
+
+---
+
+## 追記（同日の後半・rev.3 8版目）
+
+- 書いたのは `../mahjong-tracker` から起動した Claude Code（文書と検証スクリプトだけ。アプリのコードは触っていない）
+- **やったこと**:
+  - 台帳: **DEC-036**（収支は P の賞を含まない・ボーナス込み・判定は収支。TBD-016 (4) の式の解消。本人が tracker DEC-374 で答えた形を写した）・**DEC-037**（サークルプランは1人1つ・買う前に予約・結べなければ未結びで持ち買った人が後で選ぶ・結んだら付け替えない・App User ID は利用者の UUID）・**DEC-038**（全画面の広告は実況の文を返せたときだけ出し、その時点で数える）。DEC-034 の残り2つと TBD-016 に注記
+  - rev.3 **8版目**: §2 の1 の式・§3 に `group_plans`（`store`・`bound_at`・未結び・付け替えないトリガー）・`circle_plan_reservations`・`billing_events`・`billing_syncs`・`ad_interstitials`・`ai_commentary_usage.count >= 0`・`can_table` の (c)・連鎖の表・§3b の読める人と RPC（`reserve_circle_plan`・`bind_circle_plan`・`billing_webhook`・`commentary` の応答）・§4 (8)（失敗・広告・ボーナス）・§5 の23・§6
+  - 棚卸し表 D-09・D-10・D-53、09 の承認の注記
+- **確かめたこと**（公式。2026-10-21）: App Store は1つの購読グループで同時に1つ・Google Play は持っている購読を買えない（`ITEM_ALREADY_OWNED`）→ 1人で2つのサークルプランは持てない [VERIFIED]。RevenueCat の webhook の項目と `TRANSFER` の項目 [VERIFIED]。RevenueCat の SDK が Google Play の承認を3日以内にする（既定の形で）[VERIFIED]
+- **検証**: `検証/rev3_postgres_scenarios.mjs` に「23」を足して PGlite 0.5.8 で流した。**189/189** [VERIFIED]。付け替えないトリガー・回数の CHECK を外すと落ちる [VERIFIED]
+- **確かめていない**: RPC と Edge Function（未実装）・`original_transaction_id` が Google Play の更新で変わらないか [ASSUMED]・承認の前にアプリが落ちたときの SDK のやり直し [ASSUMED]・個人プランとサークルプランを Apple で別の購読グループにする案
+- **未確定で残したもの**: `billing_events` を何日残すか・退会で `app_user_id` を消すか（TBD-006）・チップが未記録の半荘の収支（TBD-016 (4) の後半）
+- **次の一手**: 8版目の相互レビュー（Codex Astra＋Fable。回す前に本人の了承・依頼文に「backups/ を読まない」）→ 反映 → 上の「次の一手」の 3〜5（TBD-017・TBD-018・TBD-001）

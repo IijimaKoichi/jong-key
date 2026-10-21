@@ -10,6 +10,9 @@
 // 7版目（2026-10-21。DEC-023〜032・相互レビュー C7・F7）: 舞台に session_events・ai_commentary_hanchans・hanchans.ended_at・
 //   ai_commentary_usage.kind を足し、末尾の「22」で清算・自動清算・後から届いた半荘・清算を解ける人・ゴミ箱を試す。
 //   判定の補助関数（v7Functions）は本文 §3d・§3b のとおりに書いたもので、RPC そのものではない
+// 8版目（2026-10-21。DEC-033〜038）: group_plans の store・bound_at・未結び（group_id NULL）・付け替えないトリガー、
+//   circle_plan_reservations・billing_events・billing_syncs・ad_interstitials・ai_commentary_usage.count >= 0 を足し、
+//   末尾の「23」で試す。can_table に (c) 未結びのサークルプランを持つ買った人 を足した
 import { readFileSync } from 'node:fs';
 const [pgliteUrl, draftPath] = process.argv.slice(2);
 const { PGlite } = await import(pgliteUrl);
@@ -35,7 +38,8 @@ const judgeFunctions = `
         select 1 from public.group_plans p
         join lateral (select s.user_id, row_number() over (order by s.assigned_at, s.user_id) as rn
                       from public.group_plan_seats s where s.plan_id = p.id) x on true
-        where p.group_id = g and p.expires_at > now() and x.user_id = auth.uid() and x.rn <= p.seats))
+        where p.group_id = g and p.expires_at > now() and x.user_id = auth.uid() and x.rn <= p.seats)
+      or exists (select 1 from public.group_plans p where p.group_id is null and p.purchaser_user_id = auth.uid() and p.expires_at > now()))
   $f$;`;
 
 // 7版目の判定の補助関数（本文 §3d・§3b・DEC-029・030・032）。now は引数で受け、境界を試せるようにする
@@ -245,7 +249,7 @@ async function stage(db, label) {
   for (const [u, role, i] of [[owner, 'owner', 0], [second, 'member', 1], [member, 'member', 2], [newbie, 'member', 3]])
     await db.query(`insert into group_memberships (group_id, user_id, role, joined_at) values ($1,$2,$3, to_timestamp($4))`, [g, u, role, t0 + i]);
   await db.query(`insert into user_entitlements (user_id, active, expires_at) values ($1, true, now() + interval '30 days')`, [second]);  // 個人プラン（持ち主ではない人）
-  const plan = (await one(db, `insert into group_plans (store_subscription_id, group_id, purchaser_user_id, seats, expires_at) values ($1, $2, $3, 3, now() + interval '30 days') returning id`, [label + '-sub', g, owner])).id;
+  const plan = (await one(db, `insert into group_plans (store, bound_at, store_subscription_id, group_id, purchaser_user_id, seats, expires_at) values ('play_store', now(), $1, $2, $3, 3, now() + interval '30 days') returning id`, [label + '-sub', g, owner])).id;
   await db.query(`insert into group_plan_seats (plan_id, group_id, user_id, assigned_by) values ($1, $2, $3, $4)`, [plan, g, member, owner]);  // サークルプランの枠
   const pl = [];
   for (const [i, u] of [[0, owner], [1, second], [2, member], [3, null]])
@@ -273,6 +277,10 @@ async function stage(db, label) {
   const claimSecond = (await one(db, `insert into player_claims (player_id, claimant_user_id, method, status, decided_by) values ($1, $2, 'owner-link', 'linked', $3) returning id`, [pl[1], second, owner])).id;
   const claimMember = (await one(db, `insert into player_claims (player_id, claimant_user_id, method, status, decided_by) values ($1, $2, 'owner-link', 'linked', $3) returning id`, [pl[2], member, owner])).id;
   await db.query(`insert into join_attempts (user_id, succeeded) values ($1, false)`, [owner]);
+  await db.query(`insert into circle_plan_reservations (user_id, group_id) values ($1, $2)`, [newbie, g]);  // 8版目
+  await db.query(`insert into ad_interstitials (user_id, shown_on) values ($1, current_date)`, [newbie]);  // 8版目
+  await db.query(`insert into billing_events (event_id, type, app_user_id, environment, processed_at, outcome) values ($1, 'INITIAL_PURCHASE', $2, 'PRODUCTION', now(), 'applied')`, [label + '-ev', owner]);
+  await db.query(`insert into billing_syncs (user_id, event_id) values ($1, $2)`, [owner, label + '-ev']);
   return { g, plan, owner, second, member, newbie, pl, rv, lt, s, h, claimSecond, claimMember };
 }
 
@@ -408,7 +416,7 @@ console.log('— 20: 卓モードを使えるか（private.can_table。DEC-010�
   await db.query(`update group_plans set expires_at = now() - interval '1 day' where id = $1`, [A.plan]);
   const y = extra[2];
   await db.query(`insert into user_entitlements (user_id, active, expires_at) values ($1, false, now())`, [y]);
-  const plan2 = (await one(db, `insert into group_plans (store_subscription_id, group_id, purchaser_user_id, seats, expires_at) values ('A-sub2', $1, $2, 2, now() + interval '30 days') returning id`, [A.g, y])).id;
+  const plan2 = (await one(db, `insert into group_plans (store, bound_at, store_subscription_id, group_id, purchaser_user_id, seats, expires_at) values ('play_store', now(), 'A-sub2', $1, $2, 2, now() + interval '30 days') returning id`, [A.g, y])).id;
   await as(db, y);
   await expectOk(db, '新しいプラン（2席）を買った人は、切れたプランの枠の人数に関係なく選べる（1人目）', `select assign_plan_seat($1, $2)`, [plan2, extra[0]]);
   await expectOk(db, '（2人目）', `select assign_plan_seat($1, $2)`, [plan2, A.newbie]);
@@ -593,6 +601,7 @@ const purge = [
   `delete from live_tables where group_id = $1`,
   `delete from player_claims where player_id in (select id from group_players where group_id = $1)`,
   `delete from group_plan_seats where group_id = $1`,
+  `delete from circle_plan_reservations where group_id = $1`,
   `delete from group_plans where group_id = $1`,
   `delete from group_players where group_id = $1`,
   `delete from group_memberships where group_id = $1`,
@@ -617,10 +626,11 @@ const purge = [
   const preset = (await one(db, `insert into rule_versions (group_id, schema_version, snapshot) values (null, 1, '{"playerCount":4}') returning id`)).id;
   const tables = ['groups', 'group_memberships', 'group_players', 'invites', 'player_claims', 'group_plans', 'group_plan_seats', 'rule_versions', 'rule_version_labels',
     'live_tables', 'sessions', 'session_players', 'hanchans', 'hanchan_seats', 'hanchan_awards', 'hands', 'hand_players', 'hand_wins',
-    'hanchan_yakuman', 'hanchan_revisions', 'ai_commentary_usage', 'ai_commentary_hanchans', 'session_events'];
+    'hanchan_yakuman', 'hanchan_revisions', 'ai_commentary_usage', 'ai_commentary_hanchans', 'session_events', 'circle_plan_reservations'];
   const before = {};
   for (const t of tables) before[t] = await count(db, `select count(*) from ${t}`);
-  const personBefore = { ent: await count(db, `select count(*) from user_entitlements`), ja: await count(db, `select count(*) from join_attempts`) };
+  const personBefore = { ent: await count(db, `select count(*) from user_entitlements`), ja: await count(db, `select count(*) from join_attempts`),
+    ad: await count(db, `select count(*) from ad_interstitials`), be: await count(db, `select count(*) from billing_events`), bs: await count(db, `select count(*) from billing_syncs`) };
   await db.query(`update groups set deleted_at = now() where id = $1`, [A.g]);
   let failed = null;
   for (const q of purge) {
@@ -636,8 +646,9 @@ const purge = [
   });
   mark(bad.length === 0, '全部の表で A の行だけが消え（どの表も1行以上あった）、B とプリセットは残る', bad.length ? 'ずれ: ' + bad.join(',') : '');
   mark(await count(db, `select count(*) from rule_versions where id = $1`, [preset]) === 1, 'プリセットの版は残る');
-  const personAfter = { ent: await count(db, `select count(*) from user_entitlements`), ja: await count(db, `select count(*) from join_attempts`) };
-  mark(JSON.stringify(personBefore) === JSON.stringify(personAfter), '人の表（課金の状態・参加の失敗）は、グループの物理削除では消えない（F5-6）', JSON.stringify(personAfter));
+  const personAfter = { ent: await count(db, `select count(*) from user_entitlements`), ja: await count(db, `select count(*) from join_attempts`),
+    ad: await count(db, `select count(*) from ad_interstitials`), be: await count(db, `select count(*) from billing_events`), bs: await count(db, `select count(*) from billing_syncs`) };
+  mark(JSON.stringify(personBefore) === JSON.stringify(personAfter), '人の表（課金の状態・参加の失敗・広告・課金の通知と反映。8版目）は、グループの物理削除では消えない（F5-6）', JSON.stringify(personAfter));
   mark(await count(db, `select count(*) from hanchan_seats where hanchan_id = $1`, [B.h]) === 4, 'B の着席は残る');
 }
 
@@ -804,6 +815,71 @@ console.log('— 22: ゴミ箱の完全削除の順（§3 の連鎖の表）—'
   mark(failed === null, '日は 変更の記録 → 顔ぶれ → 日 → 卓 の順で消せる', failed || '');
   await expectFail(db, '日を消した後は、その日の purged を残せない（記録は残らない＝F7-1）', 'foreign key',
     `insert into session_events (session_id, group_id, kind) values ($1, $2, 'purged')`, [A.s, A.g]);
+}
+
+console.log('— 23: 8版目の課金・予約・広告・実況の回数（DEC-033〜038）—');
+{
+  const db = await fresh();
+  const A = await stage(db, 'A');
+  const B = await stage(db, 'B');
+  const buyer = await user(db);
+  await db.query(`insert into group_memberships (group_id, user_id) values ($1, $2)`, [B.g, buyer]);
+  // group_plans: 未結び・CHECK・付け替えない
+  const unbound = (await one(db, `insert into group_plans (store, store_subscription_id, group_id, bound_at, purchaser_user_id, seats, expires_at)
+    values ('app_store', 'U-sub', null, null, $1, 3, now() + interval '30 days') returning id`, [buyer])).id;
+  mark(!!unbound, '未結び（group_id・bound_at が NULL）のサークルプランを持てる（DEC-037 決定3）');
+  await expectFail(db, 'グループに結んだのに bound_at が無いと CHECK で止まる', 'group_plans_check',
+    `insert into group_plans (store, store_subscription_id, group_id, bound_at, purchaser_user_id, seats, expires_at) values ('app_store', 'X-sub', $1, null, $2, 3, now() + interval '30 days')`, [B.g, buyer]);
+  await expectFail(db, 'ストアは app_store・play_store だけ', 'group_plans_store_check',
+    `insert into group_plans (store, store_subscription_id, group_id, bound_at, purchaser_user_id, seats, expires_at) values ('web', 'W-sub', null, null, $1, 3, now() + interval '30 days')`, [buyer]);
+  await expectFail(db, '未結びのプランに枠は付けられない（(plan_id, group_id) の外部キー）', 'foreign key',
+    `insert into group_plan_seats (plan_id, group_id, user_id, assigned_by) values ($1, $2, $3, $3)`, [unbound, B.g, buyer]);
+  // can_table (c)
+  const ct = async (u, g) => { await as(db, u); return (await one(db, `select private.can_table($1) as v`, [g])).v; };
+  mark(await ct(buyer, B.g), '未結びのプランを買った人は、所属しているグループで卓モードを使える（can_table の (c)）');
+  mark(!(await ct(buyer, A.g)), '所属していないグループでは使えない');
+  mark(!(await ct(B.newbie, B.g)), '買っていない見る人は使えない');
+  await db.query(`update group_plans set expires_at = now() - interval '1 second' where id = $1`, [unbound]);
+  mark(!(await ct(buyer, B.g)), '未結びのプランが切れたら使えない');
+  await db.query(`update group_plans set expires_at = now() + interval '30 days' where id = $1`, [unbound]);
+  await expectOk(db, '未結びのプランを後からグループに結べる（NULL → 値の1回）', `update group_plans set group_id = $1, bound_at = now() where id = $2`, [B.g, unbound]);
+  await expectFail(db, '結んだプランを別のグループへ付け替えると止まる（DEC-037 決定4）', 'group_plans are bound once',
+    `update group_plans set group_id = $1 where id = $2`, [A.g, unbound]);
+  await expectFail(db, '結んだプランを未結びに戻すのも止まる', 'group_plans are bound once',
+    `update group_plans set group_id = null, bound_at = null where id = $1`, [unbound]);
+  await expectOk(db, '結んだ後も期限と買った人は直せる（更新・付け替えの通知）', `update group_plans set expires_at = now() + interval '60 days', purchaser_user_id = $1 where id = $2`, [B.owner, unbound]);
+  // circle_plan_reservations
+  await expectFail(db, '所属していないグループは予約できない（所属への外部キー）', 'foreign key',
+    `insert into circle_plan_reservations (user_id, group_id) values ($1, $2)`, [buyer, A.g]);
+  await expectOk(db, '所属しているグループは予約できる', `insert into circle_plan_reservations (user_id, group_id) values ($1, $2)`, [buyer, B.g]);
+  await expectFail(db, '予約は1人1件（2件目は主キーで止まる。RPC は上書きする）', 'circle_plan_reservations_pkey',
+    `insert into circle_plan_reservations (user_id, group_id) values ($1, $2)`, [buyer, B.g]);
+  await db.query(`delete from group_memberships where group_id = $1 and user_id = $2`, [B.g, buyer]);
+  mark(await count(db, `select count(*) from circle_plan_reservations where user_id = $1`, [buyer]) === 0, 'グループを抜けたら、そのグループへの予約は消える');
+  // ad_interstitials
+  await expectFail(db, '全画面の広告は1人1日1回（同じ日の2行目は主キーで止まる）', 'ad_interstitials_pkey',
+    `insert into ad_interstitials (user_id, shown_on) values ($1, current_date)`, [A.newbie]);
+  await expectOk(db, '次の日は出せる', `insert into ad_interstitials (user_id, shown_on) values ($1, current_date + 1)`, [A.newbie]);
+  // ai_commentary_usage
+  await expectFail(db, '実況の回数は 0 より下に戻せない（枠を取って戻す形の見張り）', 'ai_commentary_usage_count_check',
+    `update ai_commentary_usage set count = count - 2 where group_id = $1 and kind = 'table'`, [A.g]);
+  // billing_events
+  await expectFail(db, '同じ event の id は二度入らない', 'billing_events_pkey',
+    `insert into billing_events (event_id, type, app_user_id, environment) values ('A-ev', 'RENEWAL', 'x', 'PRODUCTION')`);
+  await expectOk(db, 'SANDBOX の通知も受け取りは記録できる', `insert into billing_events (event_id, type, app_user_id, environment, processed_at, outcome) values ('S-ev', 'RENEWAL', 'x', 'SANDBOX', now(), 'skipped_sandbox')`);
+  await expectFail(db, '環境は PRODUCTION・SANDBOX だけ', 'billing_events_environment_check',
+    `insert into billing_events (event_id, type, app_user_id, environment) values ('T-ev', 'RENEWAL', 'x', 'TEST')`);
+  await expectFail(db, '反映した時刻と結果は揃って入る', 'billing_events_check',
+    `insert into billing_events (event_id, type, app_user_id, environment, processed_at) values ('P-ev', 'RENEWAL', 'x', 'PRODUCTION', now())`);
+  await expectFail(db, '反映の記録は受け取った通知を指す', 'foreign key',
+    `insert into billing_syncs (user_id, event_id) values ($1, 'no-such-ev')`, [A.owner]);
+  // 退会
+  await expectOk(db, '予約・広告・反映の記録がある人の退会が通る', `select delete_account($1)`, [A.newbie]);
+  mark(await count(db, `select count(*) from circle_plan_reservations where user_id = $1`, [A.newbie]) === 0
+    && await count(db, `select count(*) from ad_interstitials where user_id = $1`, [A.newbie]) === 0, '退会で予約と広告の行が消える');
+  await expectOk(db, '反映の記録がある持ち主の退会も通る', `select delete_account($1)`, [A.owner]);
+  mark(await count(db, `select count(*) from billing_syncs where event_id = 'A-ev' and user_id is null`) === 1, '反映の記録は残り、user_id だけ NULL');
+  mark(await count(db, `select count(*) from billing_events where event_id = 'A-ev'`) === 1, '受け取った通知は退会で消えない（保存期間は TBD-006）');
 }
 
 console.log(`\n${results.filter(Boolean).length}/${results.length} が期待どおり`);
