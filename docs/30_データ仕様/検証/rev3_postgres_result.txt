@@ -17,12 +17,12 @@
 ✓ 最後の持ち主が退会しても、持ち主は自動で誰にも渡らない（DEC-008 決定4）
 ✓ グループと残りの所属者3人はそのまま
 — 15: 所属の削除・退会による後始末（RPC の経路は試していない。REV-PLAN-026）—
-✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"65b978ee-4317-4575-82b1-37cac47872c6"}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"2ab3a4a5-6d16-4e31-b201-92fb8aa6ee0f"}
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の承認者（持ち主）は残る
-✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の claim の行は残り、申請者はそのまま — {"claimant_user_id":"3cbb6b5b-c1d6-456b-bde6-ad584083572b"}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の claim の行は残り、申請者はそのまま — {"claimant_user_id":"0c174455-e63c-4d32-aca0-e96de4fe9010"}
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: 抜けた人は A の所属者ではない
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の所属は残る
-✓ 退会（delete_account）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"fa07ca50-d5a1-40e3-9c1a-1d13c3671db8"}
+✓ 退会（delete_account）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"e23613e7-6c62-436b-9deb-4233b2f6339e"}
 ✓ 退会（delete_account）: A の claim の承認者（持ち主）は残る
 ✓ 退会（delete_account）: B の claim の行は残り、申請者は NULL — {"claimant_user_id":null}
 ✓ 退会（delete_account）: 抜けた人は A の所属者ではない
@@ -110,6 +110,8 @@
 ✓ プリセットの版は残る
 ✓ 人の表（課金の状態・参加の失敗・広告・課金の通知と反映。8版目）は、グループの物理削除では消えない（F5-6） — {"ent":2,"ja":2,"ad":2,"be":2,"bs":2}
 ✓ B の着席は残る
+✓ グループの物理削除でサークルプランは消えず未結び（9版目・DEC-041 決定3） — {"group_id":null,"unbound_reason":"group_purged"}
+✓ B のプランはそのまま
 — 22: 7版目の CHECK（DEC-024・027・028・F7-12）—
 ✓ 清算の時刻だけ付けて種類を付けないと止まる — 狙いどおり拒否: new row for relation "sessions" violates check constraint "sessions_check"
 ✓ 手で清算（時刻・種類・押した人）は通る
@@ -186,7 +188,8 @@
 ✓ 未結びのプランが切れたら使えない
 ✓ 未結びのプランを後からグループに結べる（NULL → 値の1回）
 ✓ 結んだプランを別のグループへ付け替えると止まる（DEC-037 決定4） — 狙いどおり拒否: group_plans are bound once
-✓ 結んだプランを未結びに戻すのも止まる — 狙いどおり拒否: group_plans are bound once
+✓ 結んだプランを未結びに戻すのは通る（9版目・DEC-041。理由を付ける）
+✓ 前のグループへ戻す（NULL → 値）は通る（DEC-041 決定1）
 ✓ 同じグループで結び直す（通知の再送）は通る（F8-13）
 ✓ 結んだ後も期限と買った人は直せる（更新・付け替えの通知）
 ✓ 所属していないグループは予約できない（所属への外部キー） — 狙いどおり拒否: insert or update on table "circle_plan_reservations" violates foreign key constraint "circle_plan_reservations_group_id_user_id_fkey"
@@ -219,5 +222,20 @@
 ✓ 反映の記録がある持ち主の退会も通る
 ✓ 反映の記録は残り、user_id だけ NULL
 ✓ 受け取った通知は退会で消えない（保存期間は TBD-006）
+— 24: 9版目のサークルプラン（1グループ1つ・課金用の ID・猶予・戻る。DEC-040〜042）—
+✓ 買った人の行は1人1つ（同じ課金用の ID で2つ目は止まる） — 狙いどおり拒否: duplicate key value violates unique constraint "group_plans_purchaser_rc_id_key"
+✓ 未結びなのに理由が無いと CHECK で止まる — 狙いどおり拒否: new row for relation "group_plans" violates check constraint "group_plans_check1"
+✓ 結んだのに理由が残ると CHECK で止まる — 狙いどおり拒否: new row for relation "group_plans" violates check constraint "group_plans_check1"
+✓ 結んだ値を別の値へ付け替えると止まる（DEC-041 決定3） — 狙いどおり拒否: group_plans are bound once
+✓ 枠を消さずに未結びへ戻すと外部キーで止まる（先に枠を消す） — 狙いどおり拒否: update or delete on table "group_plans" violates foreign key constraint "group_plan_seats_plan_id_group_id_fkey" on table "group_plan_seats"
+✓ 支払いの猶予の間は、期限が過ぎても枠の人は卓モードを使える（DEC-041 決定2）
+✓ 1グループ1つの検査の補助: 猶予の間は「期限内のプランがある」（ほかの持ち主は予約できない）
+✓ 猶予が過ぎたら使えず、枠も空く（誰でも予約できる）
+✓ 3席のうち2人目は使える
+✓ 段階を下げて席が減ると、選ばれた順の新しい人から外れる（9版目の案）
+✓ 結んだグループが消されている間、買った人はほかの所属グループで卓モードを使える（DEC-041 決定4）
+✓ グループが戻されたら、プランは元のグループのもの（ほかのグループでは使えない）
+✓ 課金用の ID がある人の退会が通る
+✓ 退会で課金用の ID は残り、アカウントとの対応だけ切れる（DEC-042 決定2）
 
-203/203 が期待どおり
+220/220 が期待どおり
