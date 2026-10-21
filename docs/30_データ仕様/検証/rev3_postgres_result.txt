@@ -17,12 +17,12 @@
 ✓ 最後の持ち主が退会しても、持ち主は自動で誰にも渡らない（DEC-008 決定4）
 ✓ グループと残りの所属者3人はそのまま
 — 15: 所属の削除・退会による後始末（RPC の経路は試していない。REV-PLAN-026）—
-✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"51d0627b-ac9f-47b5-9d31-dde10d9f1a8b"}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"7fe2d051-a1eb-46c9-9574-a53255fbe44e"}
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の承認者（持ち主）は残る
-✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の claim の行は残り、申請者はそのまま — {"claimant_user_id":"6791b1ac-e1a5-4356-91ef-9ddef50de368"}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の claim の行は残り、申請者はそのまま — {"claimant_user_id":"53c363a5-9463-472b-9ca1-c6b4527a7805"}
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: 抜けた人は A の所属者ではない
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の所属は残る
-✓ 退会（delete_account）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"8d5de63f-6487-4a27-8d92-921f5a0e27da"}
+✓ 退会（delete_account）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"a944e6a3-0fef-4009-894c-19ef7490b66c"}
 ✓ 退会（delete_account）: A の claim の承認者（持ち主）は残る
 ✓ 退会（delete_account）: B の claim の行は残り、申請者は NULL — {"claimant_user_id":null}
 ✓ 退会（delete_account）: 抜けた人は A の所属者ではない
@@ -244,42 +244,43 @@
 ✓ 買い直しで前のグループ（last_group_id）へ戻す（DEC-041 決定1）
 ✓ 課金用の ID がある人の退会が通る
 ✓ 退会で課金用の ID は残り、アカウントとの対応だけ切れる（DEC-042 決定2）
-— 25: 10版目の実況（前回の日の分・名前が変わったら消す・押せる人・自動の呼び出し。DEC-044〜046）—
+— 25: 10〜11版目の実況（前回の日の分・清算していない日は残す・名前は枠の参照・押せる人・自動の呼び出し。DEC-044〜050）—
 ✓ 対局日は端末の値でなく、トリガーがセッションから写す
-✓ 同じ対局日のもう1つの卓（別のセッション）の文は並べて残る（DEC-046 決定1）
-✓ ほかの対局日の行が残っていると、別の日の文は足せない（1グループ1日） — 狙いどおり拒否: ai_commentaries keep one day per group
-✓ 前の日の行を先に消せば、別の日の文を足せる（RPC は同じトランザクションで消して足す）
-✓ ほかのグループの日には効かない（B は今日の分のまま）
+✓ 同じ対局日のもう1つの卓には作れる
+✓ 同じ対局日のもう1つの卓（別のセッション）の文は並べて残る（DEC-048 決定1）
+✓ 残っている日より前で、文の無い日には作れない（先週の分を今日入れた。DEC-048 決定3）
+✓ 新しい日には作れる
+✓ 前の日が清算されていなければ、新しい日の文を足しても消えない（日をまたぐ2卓。DEC-048 決定2）
+✓ 清算していない前の日（文が残っている）にはまだ作れる（卓A に実況が付き続ける）
+✓ 前の日の卓に足しても、新しい日の文は消えない
+✓ 前の日が清算されたら、もう作れない
+✓ 新しい日の文を足す前に、清算した前の日の文だけが消える
+✓ ほかのグループの文には効かない
 ✓ 卓の日の文は1半荘1行 — 狙いどおり拒否: duplicate key value violates unique constraint "ai_commentaries_one_per_hanchan"
 ✓ 卓の日の文は半荘を指す — 狙いどおり拒否: new row for relation "ai_commentaries" violates check constraint "ai_commentaries_check"
 ✓ ほかのグループのセッションは指せない — 狙いどおり拒否: insert or update on table "ai_commentaries" violates foreign key constraint "ai_commentaries_session_id_group_id_fkey"
 ✓ ほかのセッションの半荘は指せない — 狙いどおり拒否: insert or update on table "ai_commentaries" violates foreign key constraint "ai_commentaries_hanchan_id_session_id_fkey"
 ✓ 文を残したまま半荘を消すと外部キーで止まる（ゴミ箱の完全削除の順） — 狙いどおり拒否: update or delete on table "hanchans" violates foreign key constraint "hanchan_seats_hanchan_id_session_id_fkey" on table "hanchan_seats"
-✓ 色だけ変えても文は消えない
-✓ 枠の表示名を変えると、そのグループの文が全部消える（ほかのグループは残る）
-✓ 連携している人が抜けると（所属の削除の set null）文が消える
-✓ 連携している人が退会すると文が消える
-✓ 手入力の日の試みに auto は無い（押したときだけ） — 狙いどおり拒否: new row for relation "ai_commentary_attempts" violates check constraint "ai_commentary_attempts_check2"
+✓ 表示名の変更・連携している人が抜ける・退会では文は消えない（DEC-049。名前は枠の参照）
+✓ 手入力の試みに auto は無い（押したときだけ） — 狙いどおり拒否: new row for relation "ai_commentary_attempts" violates check constraint "ai_commentary_attempts_check2"
 ✓ 卓の日の試みは auto で取れる
 ✓ 1半荘の試みは、状態を問わず行の数で数える（failed 1＋pending 1＝2行）
 ✓ サークルのグループ: 持ち主と席の人は押せる（DEC-045 決定2）
 ✓ サークルのグループ: 席でない顔ぶれ（個人プランの人も）と枠の無い人は押せない
-✓ サークルのグループでも、卓を開いた本人は押せる
-✓ 支払いの猶予の間はサークルのグループのまま（席でない顔ぶれは押せない）
-✓ 猶予の後（枠は結ばれたまま）は個人プランの卓の決まり: 顔ぶれは押せ、枠の無い人は押せない
+✓ サークルのグループでも、卓を開いた本人（個人プラン）は押せる（DEC-050 決定2）
+✓ 支払いの猶予の間はサークルのグループのまま
+✓ 猶予の後の取っておく間は、持ち主・席の人・卓を開いた人も押せない（DEC-050 決定3）
 ✓ 個人プランの卓: 卓を開いた人とその日の顔ぶれ（無料の人も）は押せる（DEC-045 決定1）
 ✓ 個人プランの卓: 持ち主でも、その日に卓にいなければ押せない
 ✓ グループを抜けた顔ぶれは押せない
 ✓ 消されたグループでは卓を開いた人も押せない
-— 25b: 10版目のレビュー（search_path の空の RPC の中のトリガー・epoch・消さない操作。C10-1・C10-2・F10-1・F10-12・F10-15）—
-✓ search_path が空の関数の中から文を足せる（1グループ1日のトリガーが通る）
+— 25b: 10版目のレビュー（search_path の空の RPC の中のトリガー・消さない操作。C10-1・F10-1・F10-12・F10-14）—
+✓ search_path が空の関数の中から、消す判定を通して文を足せる（対局日のトリガーが通る）
 ✓ 足した文が入った
-✓ search_path が空の関数の中から枠の表示名を変えられる（名前のトリガーが通る）
-✓ 表示名の変更で文が消え、epoch が1増える（C10-2）
-✓ search_path が空の関数の中から、連携している人の所属を消せる（set null が名前のトリガーを起こす）
-✓ 連携が外れて文が消え、epoch がもう1増える
-✓ 同じ表示名を書く・アーカイブ・つなぐ（NULL → 値）では消えず、epoch も変わらない
+✓ search_path が空の関数の中から枠の表示名を変えられる
+✓ search_path が空の関数の中から、連携している人の所属を消せる（所属の後始末・枠の released のトリガーが通る）
+✓ 表示名の変更・連携が外れる・アーカイブで文は消えない（DEC-049）
 ✓ 同じ対局日の手入力のセッションの文も並べて残る（kind が混ざる）
 ✓ 手入力と卓の文が同じ日に並ぶ
 
-262/262 が期待どおり
+263/263 が期待どおり

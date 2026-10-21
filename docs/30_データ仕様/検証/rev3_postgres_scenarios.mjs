@@ -22,7 +22,9 @@
 // 10版目（DEC-044〜046）: groups.last_ai_commentary を ai_commentaries（前回の日の分・1グループ1日のトリガー・名前が変わったら消すトリガー）に置き換え、
 //   ai_commentary_attempts.invoked を足した。舞台と物理削除・ゴミ箱の完全削除の順に ai_commentaries を足し、末尾の「25」で試す。
 //   判定の補助 private.can_press_table_commentary（v10Functions）は本文 §3b の5つ目のとおりに書いたもので、RPC そのものではない
-//   10版目のレビュー（C10・F10）: トリガー関数を security definer・search_path 空・public. 付きにし、groups.ai_commentary_epoch を足した。
+//   10版目のレビュー（C10・F10）: トリガー関数を security definer・search_path 空・public. 付きにした（既存のトリガー3つも）。
+// 11版目（DEC-048〜050）: 1グループ1日のトリガー・名前を消すトリガー・世代番号を外し、判定の補助 commentary_target_ok・commentary_prune を足した。
+//   can_press_table_commentary は猶予の後の取っておく間は偽。「25」を書き直した
 //   「25b」で、本文の RPC と同じ search_path の空の関数（t_sp_*。検証の補助）の中から文を足す・表示名を変える・所属を消すのを試す
 import { readFileSync } from 'node:fs';
 const [pgliteUrl, draftPath] = process.argv.slice(2);
@@ -55,12 +57,14 @@ const judgeFunctions = `
           and (p.group_id is null or pg.deleted_at is not null)))
   $f$;`;
 
-// 10版目の判定の補助関数（本文 §3b の5つ目・DEC-045）
+// 10〜11版目の判定の補助関数（本文 §3b の5〜7つ目・DEC-045・048・050）
 const v10Functions = `
   create function private.can_press_table_commentary(hid uuid) returns bool language sql stable security definer set search_path = '' as $f$
     with x as (select s.group_id, s.id as sid, t.started_by from public.hanchans h join public.sessions s on s.id = h.session_id
                left join public.live_tables t on t.id = s.live_table_id where h.id = hid)
-    select coalesce((select private.is_member(x.group_id) and (
+    select coalesce((select private.is_member(x.group_id)
+      and not exists (select 1 from public.group_plans p where p.group_id = x.group_id and greatest(p.expires_at, coalesce(p.grace_until, p.expires_at)) <= now())
+      and (
       x.started_by = auth.uid()
       or case when exists (select 1 from public.group_plans p where p.group_id = x.group_id and greatest(p.expires_at, coalesce(p.grace_until, p.expires_at)) > now())
         then private.is_owner(x.group_id) or exists (
@@ -70,6 +74,17 @@ const v10Functions = `
         else exists (select 1 from public.session_players sp join public.group_players gp on gp.id = sp.player_id
           where sp.session_id = x.sid and gp.linked_user_id = auth.uid())
       end) from x), false)
+  $f$;
+  create function private.commentary_target_ok(sid uuid) returns bool language sql stable security definer set search_path = '' as $f$
+    select coalesce((select
+        not exists (select 1 from public.ai_commentaries c where c.group_id = s.group_id)
+        or s.played_on >= (select max(c.played_on) from public.ai_commentaries c where c.group_id = s.group_id)
+        or (s.closed_at is null and exists (select 1 from public.ai_commentaries c where c.session_id = s.id))
+      from public.sessions s where s.id = sid), false)
+  $f$;
+  create function private.commentary_prune(sid uuid) returns void language sql volatile security definer set search_path = '' as $f$
+    delete from public.ai_commentaries c using public.sessions s, public.sessions t
+    where t.id = sid and c.group_id = t.group_id and s.id = c.session_id and c.played_on < t.played_on and s.closed_at is not null
   $f$;`;
 
 // 7版目の判定の補助関数（本文 §3d・§3b・DEC-029・030・032）。now は引数で受け、境界を試せるようにする
@@ -1021,52 +1036,60 @@ console.log('— 24: 9版目のサークルプラン（1グループ1つ・課�
     '退会で課金用の ID は残り、アカウントとの対応だけ切れる（DEC-042 決定2）');
 }
 
-console.log('— 25: 10版目の実況（前回の日の分・名前が変わったら消す・押せる人・自動の呼び出し。DEC-044〜046）—');
+console.log('— 25: 10〜11版目の実況（前回の日の分・清算していない日は残す・名前は枠の参照・押せる人・自動の呼び出し。DEC-044〜050）—');
 {
   const db = await fresh();
   const A = await stage(db, 'A');
   const B = await stage(db, 'B');
   const rows = async g => count(db, `select count(*) from ai_commentaries where group_id = $1`, [g]);
   const cp = async (u, h) => { await as(db, u); return (await one(db, `select private.can_press_table_commentary($1) as v`, [h])).v; };
-  // 1グループ1日
+  const ok = async sid => (await one(db, `select private.commentary_target_ok($1) as v`, [sid])).v;
+  const prune = async sid => db.query(`select private.commentary_prune($1)`, [sid]);
+  const put = async (g, sid) => db.query(`insert into ai_commentaries (group_id, session_id, played_on, kind, body) values ($1, $2, current_date, 'manual', '{}')`, [g, sid]);
+  const sess = async (g, rv, u, day, lt = null) => (await one(db, `insert into sessions (group_id, live_table_id, played_on, rule_version_id, created_by) values ($1, $2, $3::date, $4, $5) returning id`, [g, lt, day, rv, u])).id;
+  // 対局日の写し・同じ対局日の2卓（DEC-048 決定1）
   await db.query(`insert into ai_commentaries (group_id, session_id, played_on, kind, body) values ($1, $2, '2000-01-01', 'manual', '{}')`, [A.g, A.s]);
   mark(await count(db, `select count(*) from ai_commentaries where group_id = $1 and played_on = current_date`, [A.g]) === 3, '対局日は端末の値でなく、トリガーがセッションから写す');
   const lt2 = (await one(db, `insert into live_tables (id, group_id, started_by, status, seq, rev, started_at, updated_at) values (gen_random_uuid(), $1, $2, 'ended', 1, 1, now(), now()) returning id`, [A.g, A.second])).id;
-  const s2 = (await one(db, `insert into sessions (group_id, live_table_id, played_on, rule_version_id, created_by) values ($1, $2, current_date, $3, $4) returning id`, [A.g, lt2, A.rv, A.second])).id;
+  const s2 = await sess(A.g, A.rv, A.second, 'today', lt2);
   const h2 = (await one(db, `insert into hanchans (client_hanchan_id, session_id, idx, source, calc_version, ended_at) values (gen_random_uuid(), $1, 1, 'table', 1, now()) returning id`, [s2])).id;
-  await expectOk(db, '同じ対局日のもう1つの卓（別のセッション）の文は並べて残る（DEC-046 決定1）',
+  mark(await ok(s2), '同じ対局日のもう1つの卓には作れる');
+  await expectOk(db, '同じ対局日のもう1つの卓（別のセッション）の文は並べて残る（DEC-048 決定1）',
     `insert into ai_commentaries (group_id, session_id, played_on, kind, hanchan_id, body) values ($1, $2, current_date, 'table', $3, '{}')`, [A.g, s2, h2]);
-  const s3 = (await one(db, `insert into sessions (group_id, played_on, rule_version_id, created_by) values ($1, current_date - 1, $2, $3) returning id`, [A.g, A.rv, A.owner])).id;
-  await expectFail(db, 'ほかの対局日の行が残っていると、別の日の文は足せない（1グループ1日）', 'ai_commentaries keep one day per group',
-    `insert into ai_commentaries (group_id, session_id, played_on, kind, body) values ($1, $2, current_date, 'manual', '{}')`, [A.g, s3]);
-  await db.query(`delete from ai_commentaries where group_id = $1`, [A.g]);
-  await expectOk(db, '前の日の行を先に消せば、別の日の文を足せる（RPC は同じトランザクションで消して足す）',
-    `insert into ai_commentaries (group_id, session_id, played_on, kind, body) values ($1, $2, current_date, 'manual', '{}')`, [A.g, s3]);
-  mark(await rows(B.g) === 2, 'ほかのグループの日には効かない（B は今日の分のまま）');
+  // 前の日・日をまたぐ（DEC-048 決定2・3）
+  const sOld = await sess(A.g, A.rv, A.owner, 'yesterday');
+  mark(!(await ok(sOld)), '残っている日より前で、文の無い日には作れない（先週の分を今日入れた。DEC-048 決定3）');
+  const sNew = await sess(A.g, A.rv, A.owner, 'tomorrow');
+  mark(await ok(sNew), '新しい日には作れる');
+  await prune(sNew);
+  mark(await rows(A.g) === 4, '前の日が清算されていなければ、新しい日の文を足しても消えない（日をまたぐ2卓。DEC-048 決定2）');
+  await put(A.g, sNew);
+  mark(await ok(A.s) && await ok(s2), '清算していない前の日（文が残っている）にはまだ作れる（卓A に実況が付き続ける）');
+  await prune(A.s);
+  mark(await count(db, `select count(*) from ai_commentaries where session_id = $1`, [sNew]) === 1, '前の日の卓に足しても、新しい日の文は消えない');
+  await db.query(`update sessions set closed_at = now(), closed_kind = 'auto' where id in ($1, $2)`, [A.s, s2]);
+  mark(!(await ok(A.s)), '前の日が清算されたら、もう作れない');
+  await prune(sNew);
+  mark(await rows(A.g) === 1, '新しい日の文を足す前に、清算した前の日の文だけが消える');
+  mark(await rows(B.g) === 2, 'ほかのグループの文には効かない');
+  // 表の守り
   await expectFail(db, '卓の日の文は1半荘1行', 'ai_commentaries_one_per_hanchan',
     `insert into ai_commentaries (group_id, session_id, played_on, kind, hanchan_id, body) values ($1, $2, current_date, 'table', $3, '{}')`, [B.g, B.s, B.h]);
   await expectFail(db, '卓の日の文は半荘を指す', 'ai_commentaries_check',
     `insert into ai_commentaries (group_id, session_id, played_on, kind, body) values ($1, $2, current_date, 'table', '{}')`, [B.g, B.s]);
   await expectFail(db, 'ほかのグループのセッションは指せない', 'foreign key',
-    `insert into ai_commentaries (group_id, session_id, played_on, kind, body) values ($1, $2, current_date, 'manual', '{}')`, [B.g, A.s]);  // 同じ対局日の A のセッション（日のトリガーは通り、外部キーで止まる）
+    `insert into ai_commentaries (group_id, session_id, played_on, kind, body) values ($1, $2, current_date, 'manual', '{}')`, [B.g, A.s]);
   await expectFail(db, 'ほかのセッションの半荘は指せない', 'foreign key',
-    `insert into ai_commentaries (group_id, session_id, played_on, kind, hanchan_id, body) values ($1, $2, current_date, 'table', $3, '{}')`, [A.g, s3, A.h]);
+    `insert into ai_commentaries (group_id, session_id, played_on, kind, hanchan_id, body) values ($1, $2, current_date, 'table', $3, '{}')`, [A.g, sNew, A.h]);
   await expectFail(db, '文を残したまま半荘を消すと外部キーで止まる（ゴミ箱の完全削除の順）', 'foreign key',
     `delete from hanchans where id = $1`, [B.h]);
-  // 名前入りの文を消す（F6-6・DEC-003 決定5）
-  await db.query(`update group_players set color = '#111' where id = $1`, [B.pl[3]]);
-  mark(await rows(B.g) === 2, '色だけ変えても文は消えない');
+  // 名前は枠の参照（DEC-049）: 表示名を変えても・連携が外れても・退会しても消えない
   await db.query(`update group_players set display_name = 'B-新' where id = $1`, [B.pl[3]]);
-  mark(await rows(B.g) === 0 && await rows(A.g) === 1, '枠の表示名を変えると、そのグループの文が全部消える（ほかのグループは残る）');
-  const put = () => db.query(`insert into ai_commentaries (group_id, session_id, played_on, kind, body) values ($1, $2, current_date, 'manual', '{}')`, [B.g, B.s]);
-  await put();
   await db.query(`delete from group_memberships where group_id = $1 and user_id = $2`, [B.g, B.member]);
-  mark(await rows(B.g) === 0, '連携している人が抜けると（所属の削除の set null）文が消える');
-  await put();
   await db.query(`select delete_account($1)`, [B.second]);
-  mark(await rows(B.g) === 0, '連携している人が退会すると文が消える');
+  mark(await rows(B.g) === 2, '表示名の変更・連携している人が抜ける・退会では文は消えない（DEC-049。名前は枠の参照）');
   // 実況の試みの invoked
-  await expectFail(db, '手入力の日の試みに auto は無い（押したときだけ）', 'ai_commentary_attempts_check2',
+  await expectFail(db, '手入力の試みに auto は無い（押したときだけ）', 'ai_commentary_attempts_check2',
     `insert into ai_commentary_attempts (group_id, used_on, kind, status, invoked) values ($1, current_date, 'manual', 'pending', 'auto')`, [A.g]);
   await db.query(`update ai_commentary_attempts set status = 'failed' where hanchan_id = $1`, [A.h]);
   await expectOk(db, '卓の日の試みは auto で取れる',
@@ -1075,18 +1098,17 @@ console.log('— 25: 10版目の実況（前回の日の分・名前が変わっ
   // 押せる人: サークルプランのグループ（A。持ち主＝卓を開いた人・member＝席の人・second＝個人プランで顔ぶれ・newbie＝無料で枠なし）
   mark(await cp(A.owner, A.h) && await cp(A.member, A.h), 'サークルのグループ: 持ち主と席の人は押せる（DEC-045 決定2）');
   mark(!(await cp(A.second, A.h)) && !(await cp(A.newbie, A.h)), 'サークルのグループ: 席でない顔ぶれ（個人プランの人も）と枠の無い人は押せない');
-  mark(await cp(A.second, h2), 'サークルのグループでも、卓を開いた本人は押せる');
-  // 猶予
+  mark(await cp(A.second, h2), 'サークルのグループでも、卓を開いた本人（個人プラン）は押せる（DEC-050 決定2）');
   await db.query(`update group_plans set expires_at = now() - interval '1 hour', grace_until = now() + interval '3 days' where id = $1`, [A.plan]);
-  mark(!(await cp(A.second, A.h)), '支払いの猶予の間はサークルのグループのまま（席でない顔ぶれは押せない）');
+  mark(await cp(A.owner, A.h) && !(await cp(A.second, A.h)), '支払いの猶予の間はサークルのグループのまま');
   await db.query(`update group_plans set grace_until = now() - interval '1 second' where id = $1`, [A.plan]);
-  mark(await cp(A.second, A.h) && await cp(A.member, A.h) && !(await cp(A.newbie, A.h)), '猶予の後（枠は結ばれたまま）は個人プランの卓の決まり: 顔ぶれは押せ、枠の無い人は押せない');
+  mark(!(await cp(A.owner, A.h)) && !(await cp(A.member, A.h)) && !(await cp(A.second, h2)), '猶予の後の取っておく間は、持ち主・席の人・卓を開いた人も押せない（DEC-050 決定3）');
   // 個人プランの卓（サークルプランの無いグループ。C を作る）
   const C = await stage(db, 'C');
   await db.query(`delete from group_plan_seats where plan_id = $1`, [C.plan]);
   await db.query(`update group_plans set group_id = null, bound_at = null, unbound_reason = 'slot_taken' where id = $1`, [C.plan]);
   const lt4 = (await one(db, `insert into live_tables (id, group_id, started_by, status, seq, rev, started_at, updated_at) values (gen_random_uuid(), $1, $2, 'ended', 1, 1, now(), now()) returning id`, [C.g, C.second])).id;
-  const s4 = (await one(db, `insert into sessions (group_id, live_table_id, played_on, rule_version_id, created_by) values ($1, $2, current_date, $3, $4) returning id`, [C.g, lt4, C.rv, C.second])).id;
+  const s4 = await sess(C.g, C.rv, C.second, 'today', lt4);
   for (const [i, n] of [[1, 0], [2, 1]]) await db.query(`insert into session_players (session_id, group_id, player_id, roster_no) values ($1,$2,$3,$4)`, [s4, C.g, C.pl[i], n]);
   const h4 = (await one(db, `insert into hanchans (client_hanchan_id, session_id, idx, source, calc_version, ended_at) values (gen_random_uuid(), $1, 1, 'table', 1, now()) returning id`, [s4])).id;
   mark(await cp(C.second, h4) && await cp(C.member, h4), '個人プランの卓: 卓を開いた人とその日の顔ぶれ（無料の人も）は押せる（DEC-045 決定1）');
@@ -1096,39 +1118,29 @@ console.log('— 25: 10版目の実況（前回の日の分・名前が変わっ
   await db.query(`update groups set deleted_at = now() where id = $1`, [C.g]);
   mark(!(await cp(C.second, h4)), '消されたグループでは卓を開いた人も押せない');
 }
-console.log('— 25b: 10版目のレビュー（search_path の空の RPC の中のトリガー・epoch・消さない操作。C10-1・C10-2・F10-1・F10-12・F10-15）—');
+
+console.log('— 25b: 10版目のレビュー（search_path の空の RPC の中のトリガー・消さない操作。C10-1・F10-1・F10-12・F10-14）—');
 {
   const db = await fresh();
   const A = await stage(db, 'A');
   const rows = async g => count(db, `select count(*) from ai_commentaries where group_id = $1`, [g]);
-  const epoch = async g => (await one(db, `select ai_commentary_epoch as v from groups where id = $1`, [g])).v;
   // 本文 §3b の RPC と同じ set search_path = '' を持つ関数（検証の補助。RPC そのものではない）
   await db.exec(`
     create function t_sp_rename(pid uuid, nm text) returns void language plpgsql security definer set search_path = '' as $f$ begin update public.group_players set display_name = nm where id = pid; end $f$;
     create function t_sp_leave(g uuid, u uuid) returns void language plpgsql security definer set search_path = '' as $f$ begin delete from public.group_memberships where group_id = g and user_id = u; end $f$;
-    create function t_sp_put(g uuid, s uuid) returns void language plpgsql security definer set search_path = '' as $f$ begin insert into public.ai_commentaries (group_id, session_id, played_on, kind, body) values (g, s, current_date, 'manual', '{}'); end $f$;`);
-  await expectOk(db, 'search_path が空の関数の中から文を足せる（1グループ1日のトリガーが通る）', `select t_sp_put($1, $2)`, [A.g, A.s]);
+    create function t_sp_put(g uuid, s uuid) returns void language plpgsql security definer set search_path = '' as $f$ begin perform private.commentary_prune(s); insert into public.ai_commentaries (group_id, session_id, played_on, kind, body) values (g, s, current_date, 'manual', '{}'); end $f$;`);
+  await expectOk(db, 'search_path が空の関数の中から、消す判定を通して文を足せる（対局日のトリガーが通る）', `select t_sp_put($1, $2)`, [A.g, A.s]);
   mark(await rows(A.g) === 3, '足した文が入った');
-  const e0 = await epoch(A.g);
-  await expectOk(db, 'search_path が空の関数の中から枠の表示名を変えられる（名前のトリガーが通る）', `select t_sp_rename($1, 'A-新')`, [A.pl[3]]);
-  mark(await rows(A.g) === 0 && await epoch(A.g) === e0 + 1, '表示名の変更で文が消え、epoch が1増える（C10-2）');
-  await db.query(`select t_sp_put($1, $2)`, [A.g, A.s]);
-  await expectOk(db, 'search_path が空の関数の中から、連携している人の所属を消せる（set null が名前のトリガーを起こす）', `select t_sp_leave($1, $2)`, [A.g, A.member]);
-  mark(await rows(A.g) === 0 && await epoch(A.g) === e0 + 2, '連携が外れて文が消え、epoch がもう1増える');
-  // 消さない操作（F10-12・F10-15 の 5）
-  await db.query(`select t_sp_put($1, $2)`, [A.g, A.s]);
-  await db.query(`update group_players set display_name = display_name where id = $1`, [A.pl[0]]);
+  await expectOk(db, 'search_path が空の関数の中から枠の表示名を変えられる', `select t_sp_rename($1, 'A-新')`, [A.pl[3]]);
+  await expectOk(db, 'search_path が空の関数の中から、連携している人の所属を消せる（所属の後始末・枠の released のトリガーが通る）', `select t_sp_leave($1, $2)`, [A.g, A.member]);
   await db.query(`update group_players set archived_at = now() where id = $1`, [A.pl[1]]);
-  const fresh1 = await user(db);
-  await db.query(`insert into group_memberships (group_id, user_id) values ($1, $2)`, [A.g, fresh1]);
-  await db.query(`update group_players set link_state = 'linked', linked_user_id = $1, linked_at = now() where id = $2`, [fresh1, A.pl[3]]);
-  mark(await rows(A.g) === 1 && await epoch(A.g) === e0 + 2, '同じ表示名を書く・アーカイブ・つなぐ（NULL → 値）では消えず、epoch も変わらない');
-  // 同じ対局日に手入力の日と卓の日の文が並ぶ（F10-15 の 7）
-  await db.query(`insert into ai_commentaries (group_id, session_id, played_on, kind, hanchan_id, body) values ($1, $2, current_date, 'table', $3, '{}')`, [A.g, A.s, A.h]);
+  mark(await rows(A.g) === 3, '表示名の変更・連携が外れる・アーカイブで文は消えない（DEC-049）');
+  // 同じ対局日に手入力の日と卓の日の文が並ぶ（F10-14 の 7）
   const sm = (await one(db, `insert into sessions (group_id, played_on, rule_version_id, created_by) values ($1, current_date, $2, $3) returning id`, [A.g, A.rv, A.owner])).id;
   await expectOk(db, '同じ対局日の手入力のセッションの文も並べて残る（kind が混ざる）',
     `insert into ai_commentaries (group_id, session_id, played_on, kind, body) values ($1, $2, current_date, 'manual', '{}')`, [A.g, sm]);
   mark(await count(db, `select count(distinct kind) from ai_commentaries where group_id = $1`, [A.g]) === 2, '手入力と卓の文が同じ日に並ぶ');
 }
+
 console.log(`\n${results.filter(Boolean).length}/${results.length} が期待どおり`);
 if (results.some(r => !r)) process.exit(1);
