@@ -110,20 +110,61 @@ function bracketNames(text, players) {
 }
 
 // rev.3 12版目 §3b commentary の ③④（name_map は「送った表示名 → 枠の ID」の写し）
+// rev.3 13版目 §3b commentary ③④（C12-1〜3・F12-4・F12-10）
+// ・LLM が {{p: を直接書いたら malformed で落とす
+// ・写しにある名前（記号）かは Object.hasOwn で見る（constructor などを写しにあると見ない）
+// ・DEC-055 の直しは③で作った参照の外の文だけに、正規表現にせず文字どおりに当てる。直した数を repairedCount に
+// ・直した後にもう一度、参照の外に名前が残っていないか・参照が写しの ID だけかを見る
+const REF = /\{\{p:[^}]*\}\}/g;
+function splitRefs(text) {
+  // 参照とそれ以外の文を分ける。[{ ref: true, s }, { ref: false, s }, ...]
+  const parts = [];
+  let last = 0;
+  for (const m of text.matchAll(REF)) {
+    if (m.index > last) parts.push({ ref: false, s: text.slice(last, m.index) });
+    parts.push({ ref: true, s: m[0] });
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) parts.push({ ref: false, s: text.slice(last) });
+  return parts;
+}
+function replaceLiteral(s, names, nameMap) {
+  // 長い順に、文字どおりに置き換える。置き換えた所は参照になるので、後の名前で書き換えない
+  let segs = [{ ref: false, s }];
+  let count = 0;
+  for (const n of names) {
+    const next = [];
+    for (const seg of segs) {
+      if (seg.ref) { next.push(seg); continue; }
+      const pieces = seg.s.split(n);
+      pieces.forEach((piece, i) => {
+        if (piece) next.push({ ref: false, s: piece });
+        if (i < pieces.length - 1) { next.push({ ref: true, s: `{{p:${nameMap[n]}}}` }); count++; }
+      });
+    }
+    segs = next;
+  }
+  return { s: segs.map((x) => x.s).join(''), count };
+}
 function gate(text, nameMap) {
+  const has = (n) => Object.hasOwn(nameMap, n);
+  const ids = new Set(Object.values(nameMap));
+  const rawRef = REF.test(text); REF.lastIndex = 0;
   const unknown = [];
   const converted = text.replace(new RegExp(`${OPEN}([^${OPEN}${CLOSE}]*)${CLOSE}`, 'g'), (all, inner) => {
     const n = inner.trim();
-    if (n in nameMap) return `{{p:${nameMap[n]}}}`;
+    if (has(n)) return `{{p:${nameMap[n]}}}`;
     unknown.push(inner);
     return all;
   });
-  const malformed = (converted.match(new RegExp(`[${OPEN}${CLOSE}]`, 'g')) ?? []).length - unknown.length * 2;
-  const outside = converted.replace(/\{\{p:[^}]+\}\}/g, '');
-  const leak = Object.keys(nameMap).filter((n) => outside.includes(n));
-  // ゲートでは見つけられない分: 名前の2文字以上の一部（略称）が囲みの外にある
+  const malformed = (converted.match(new RegExp(`[${OPEN}${CLOSE}]`, 'g')) ?? []).length - unknown.length * 2 + (rawRef ? 1 : 0);
+  const outsideOf = (t) => splitRefs(t).filter((x) => !x.ref).map((x) => x.s).join('');
+  const outside = outsideOf(converted);
+  const names = Object.keys(nameMap).sort((a, b) => b.length - a.length);
+  const leak = names.filter((n) => outside.includes(n));
+  // ゲートでは見つけられない分: 名前の2文字以上の一部（略称）が参照の外にある
   const partial = [];
-  for (const n of Object.keys(nameMap)) {
+  for (const n of names) {
     const chars = [...n];
     for (let len = chars.length - 1; len >= 2; len--) {
       for (let i = 0; i + len <= chars.length; i++) {
@@ -132,19 +173,27 @@ function gate(text, nameMap) {
       }
     }
   }
-  const tokens = (converted.match(/\{\{p:[^}]+\}\}/g) ?? []).length;
+  const tokens = (converted.match(REF) ?? []).length;
   const ok = unknown.length === 0 && leak.length === 0 && malformed <= 0;
-  // DEC-055: 落ちた理由が name_leak だけなら、写しの表示名を長い順にそのまま枠の ID に直して通す
   let repaired = null;
+  let repairedCount = 0;
   if (!ok && unknown.length === 0 && malformed <= 0) {
-    const re = new RegExp(Object.keys(nameMap).sort((a, b) => b.length - a.length).join('|'), 'g');
-    repaired = converted.replace(re, (m) => `{{p:${nameMap[m]}}}`);
+    // 参照の外の文だけを直す
+    repaired = splitRefs(converted).map((x) => {
+      if (x.ref) return x.s;
+      const r = replaceLiteral(x.s, names, nameMap);
+      repairedCount += r.count;
+      return r.s;
+    }).join('');
   }
-  const pass = ok || repaired !== null;
-  // 直した後に残る略称（名前の2文字以上の一部。ゲートでも直しでも見つけられない分）
-  const finalOutside = (repaired ?? converted).replace(/\{\{p:[^}]+\}\}/g, '');
+  const finalText = repaired ?? converted;
+  // 直した後の確かめ: 参照は写しの ID だけ・参照の外に名前が残っていない
+  const refsOk = (finalText.match(REF) ?? []).every((r) => ids.has(r.slice(4, -2)));
+  const finalOutside = outsideOf(finalText);
+  const stillLeak = names.some((n) => finalOutside.includes(n));
+  const pass = (ok || repaired !== null) && refsOk && !stillLeak;
   const residual = partial.filter((sub) => finalOutside.includes(sub));
-  return { ok, pass, repaired: repaired !== null, tokens, unknown, leak, malformed: Math.max(0, malformed), partial, residual, converted: repaired ?? converted };
+  return { ok: ok && refsOk, pass, repaired: repaired !== null, repairedCount, rawRef, tokens, unknown, leak, malformed: Math.max(0, malformed), partial, residual, converted: finalText };
 }
 function render(converted, idToName) {
   return converted.replace(/\{\{p:([^}]+)\}\}/g, (_, id) => idToName[id] ?? '?');
@@ -218,8 +267,11 @@ if (process.argv.includes('--rescore')) {
     for (const r of j.results) {
       if (r.error) continue;
       const v = r.variant ?? 'V0';
-      const g = gate(r.text, maps[r.set]);
-      const idToName = Object.fromEntries(Object.entries(maps[r.set]).map(([n, id]) => [id, n]));
+      // V3 は記号（P1〜）で送ったので、写しは記号 → 枠の ID。表示は組の名前で戻す
+      const shownNames = Object.values(NAME_SETS[r.set]);
+      const nm = v === 'V3' ? Object.fromEntries(shownNames.map((_, i) => [`P${i + 1}`, `slot-${i + 1}`])) : maps[r.set];
+      const g = gate(r.text, nm);
+      const idToName = Object.fromEntries(shownNames.map((n, i) => [`slot-${i + 1}`, n]));
       const rendered = render(g.converted, idToName);
       rows.push({ file: f, v, set: r.set, hanchan: r.hanchan, run: r.run, ok: g.ok, pass: g.pass, repaired: g.repaired, unknown: g.unknown.length, malformed: g.malformed, partial: g.residual, rendered });
     }
@@ -240,6 +292,12 @@ if (process.argv.includes('--dry')) {
   for (const t of ['⟦リンカ⟧が⟦リン⟧から和了', '⟦山田太郎さん⟧がトップ', '山田さんがトップ', 'リンが⟦東山⟧から', '⟦リンカ が', '東場で⟦東山⟧が先制']) {
     const g = gate(t, nameMap);
     console.log(JSON.stringify({ t, ok: g.ok, pass: g.pass, repaired: g.repaired, unknown: g.unknown, leak: g.leak, malformed: g.malformed, partial: g.partial, converted: g.converted }));
+  }
+  // 13版目の穴の例（C12-1〜3・F12-4・F12-10）。ID は本番と同じ UUID の形
+  const uuidMap = { ab: '3fab12cd-0000-4000-8000-000000000001', 'A+': '3fab12cd-0000-4000-8000-000000000002', P1: '3fab12cd-0000-4000-8000-000000000003' };
+  for (const t of ['⟦ab⟧が先行し、abが勝利', 'A+が勝利', '{{p:山田太郎}}がトップ', '⟦constructor⟧が和了', 'P1が⟦P1⟧から']) {
+    const g = gate(t, uuidMap);
+    console.log(JSON.stringify({ t, ok: g.ok, pass: g.pass, repairedCount: g.repairedCount, rawRef: g.rawRef, unknown: g.unknown, malformed: g.malformed, converted: g.converted }));
   }
   const seg = JSON.stringify({ segments: [{ kind: 'name', name: 'リンカ' }, { kind: 'text', text: 'が親で四暗刻。' }, { kind: 'text', text: 'リンは4位' }] });
   console.log(joinSegments(seg), JSON.stringify(gate(joinSegments(seg), nameMap).leak));
