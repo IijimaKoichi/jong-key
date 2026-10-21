@@ -27,7 +27,12 @@ const VARIANTS = {
   V0: { label: '1回目の指示文', system: BASE.replace(NAME_LINE, RULE_BRACKET) },
   V1: { label: '見直しの一文を足す', system: BASE.replace(NAME_LINE, `${RULE_BRACKET}\n${RULE_REVIEW}`) },
   V2: { label: '構造化出力（名前を別の要素で返す）', system: BASE.replace(NAME_LINE, RULE_JSON), json: true },
+  // 4回目（2026-10-21）: 実況の言葉と重なる表示名への手当て
+  V3: { label: '名前を記号（P1〜P4）で送り、表示するときに戻す', system: BASE.replace(NAME_LINE, RULE_BRACKET), codes: true },
+  V4: { label: '言い換えの一文を足す（名前が実況の言葉と重なるときだけ）', system: BASE.replace(NAME_LINE, RULE_BRACKET), avoid: true },
 };
+// V4 の一文。名前の組から作る
+const ruleAvoid = (names) => `- ${names.map((n) => `「${n}」`).join('')}は人の名前でもある。人を指すときは必ず ${OPEN}${CLOSE} で囲み、名前でない意味（順位・役・牌など）では使わず別の言い方（「首位」「1位」「最下位」「4位」「ドラ牌」など）にする`;
 const USE = (process.env.NAMES_VARIANTS ?? 'V0,V1,V2').split(',').map((s) => s.trim()).filter(Boolean);
 const DATA = JSON.parse(fs.readFileSync('./hanchans.json', 'utf8'));
 
@@ -35,7 +40,10 @@ const DATA = JSON.parse(fs.readFileSync('./hanchans.json', 'utf8'));
 const NAME_SETS = {
   A: { アオイ: 'アオイ', ハル: 'ハル', ソラ: 'ソラ', リン: 'リン' },
   B: { アオイ: '山田太郎', ハル: 'リンカ', ソラ: '東山', リン: 'リン' },
+  // C は実況の言葉と重なる名前（DEC-053 の MAHJONG_TERMS に入れなければ作れる）。4回目
+  C: { アオイ: 'トップ', ハル: 'ラス', ソラ: 'ドラ', リン: 'リン' },
 };
+const SETS = (process.env.NAMES_SETS ?? 'A,B').split(',').map((s) => s.trim()).filter(Boolean);
 
 function renameDeep(v, map) {
   if (typeof v === 'string') {
@@ -236,6 +244,11 @@ if (process.argv.includes('--dry')) {
   const seg = JSON.stringify({ segments: [{ kind: 'name', name: 'リンカ' }, { kind: 'text', text: 'が親で四暗刻。' }, { kind: 'text', text: 'リンは4位' }] });
   console.log(joinSegments(seg), JSON.stringify(gate(joinSegments(seg), nameMap).leak));
   console.log(JSON.stringify(segmentSchema(data.players)).slice(0, 200));
+  { const m = NAME_SETS.C; const shown = Object.values(m);
+    const d = renameDeep(DATA, Object.fromEntries(Object.keys(m).map((o, i) => [o, `${OPEN}${shown[i]}${CLOSE}`])));
+    console.log('--- C の送る記録（名前の所だけ囲む）'); console.log(userText(d.hanchans[1], d.players).split('\n').slice(0, 4).join('\n')); console.log(ruleAvoid(shown));
+    const dc = renameDeep(DATA, Object.fromEntries(Object.keys(m).map((o, i) => [o, `${OPEN}P${i + 1}${CLOSE}`])));
+    console.log('--- V3 の送る記録'); console.log(userText(dc.hanchans[1], dc.players).split('\n').slice(0, 4).join('\n')); }
   for (const v of USE) console.log(v, VARIANTS[v].label, VARIANTS[v].system.split('\n').filter((l) => l.includes(OPEN)).join(' / ').slice(0, 120));
   process.exit(0);
 }
@@ -245,20 +258,30 @@ const results = [];
 const inputs = {};
 for (const v of USE) {
   const variant = VARIANTS[v];
-  for (const [setName, map] of Object.entries(NAME_SETS)) {
-    const data = renameDeep(DATA, map);
+  for (const setName of SETS) {
+    const map = NAME_SETS[setName];
+    // 名前を入れる所だけを囲む（記録の中の「トップ」などの普通の言葉は囲まない）。V3 は記号を名前の代わりに送る
+    const shown = Object.values(map);
+    const sent = variant.codes ? shown.map((_, i) => `P${i + 1}`) : shown;
+    const origs = Object.keys(map);
+    const data = renameDeep(DATA, Object.fromEntries(origs.map((o, i) => [o, `${OPEN}${sent[i]}${CLOSE}`])));
     const players = data.players;
-    const nameMap = Object.fromEntries(players.map((p, i) => [p, `slot-${i + 1}`]));
-    const idToName = Object.fromEntries(Object.entries(nameMap).map(([n, id]) => [id, n]));
+    const nameMap = Object.fromEntries(sent.map((p, i) => [p, `slot-${i + 1}`]));
+    const idToName = Object.fromEntries(shown.map((n, i) => [`slot-${i + 1}`, n]));
+    const system = variant.avoid ? `${variant.system}\n${ruleAvoid(shown)}` : variant.system;
     for (const h of data.hanchans) {
-      const input = bracketNames(userText(h, players), players);
-      inputs[`${setName}/${h.id}`] = input;
+      const input = userText(h, players);
+      inputs[`${v}/${setName}/${h.id}`] = input;
       for (let run = 1; run <= RUNS; run++) {
         const t0 = Date.now();
         try {
-          const r = await call(MODEL.id, variant.system, input, players, variant.json);
+          const r = await call(MODEL.id, system, input, sent, variant.json);
           const g = gate(r.text, nameMap);
-          results.push({ variant: v, set: setName, hanchan: h.id, run, ms: Date.now() - t0, chars: [...render(g.converted, idToName)].length, raw: r.raw, text: r.text, gate: { ...g, rendered: render(g.converted, idToName) }, stop: r.stop, usage: r.usage });
+          // 囲みの外にそのまま出た名前（記号）の出現と前後。名前として使ったか普通の言葉として使ったかは読んで決める
+          const bare = [];
+          const outsideRaw = r.text.replace(new RegExp(`${OPEN}[^${OPEN}${CLOSE}]*${CLOSE}`, 'g'), (m) => '□'.repeat([...m].length));
+          for (const n of sent) { let i = -1; while ((i = outsideRaw.indexOf(n, i + 1)) >= 0) bare.push({ name: n, at: r.text.slice(Math.max(0, i - 8), i + n.length + 8) }); }
+          results.push({ variant: v, set: setName, hanchan: h.id, run, ms: Date.now() - t0, chars: [...render(g.converted, idToName)].length, raw: r.raw, text: r.text, bare, gate: { ...g, rendered: render(g.converted, idToName) }, stop: r.stop, usage: r.usage });
           console.log(`${v} ${setName} ${h.id} #${run}: ${g.ok ? '通った' : g.pass ? '直して通した' : '落ちた'} 囲み${g.tokens} unknown${g.unknown.length} leak${g.leak.length} partial${g.partial.length}`);
         } catch (e) {
           results.push({ variant: v, set: setName, hanchan: h.id, run, error: String(e.message ?? e), raw: e.raw ?? null, shape: e.shape ?? null, usage: e.usage ?? null });
@@ -281,9 +304,9 @@ for (const v of USE) {
 md.push('');
 for (const v of USE) {
   md.push(`## ${v}（${VARIANTS[v].label}）`, '', '### 指示文', '', '```', VARIANTS[v].system, '```', '');
-  for (const [key, input] of Object.entries(inputs)) {
-    md.push(`### ${v} ${key}`, '');
-    for (const r of results.filter((x) => x.variant === v && `${x.set}/${x.hanchan}` === key)) {
+  for (const [key, input] of Object.entries(inputs).filter(([k]) => k.startsWith(`${v}/`))) {
+    md.push(`### ${key}`, '');
+    for (const r of results.filter((x) => `${x.variant}/${x.set}/${x.hanchan}` === key)) {
       if (r.error) { md.push(`#### #${r.run}`, '', `エラー: ${r.error}`, '', `応答の形: ${JSON.stringify(r.shape)}`, '', '返った文（部分ごと）:', '', '```', ...(r.raw ?? []).map((x, i) => `[${i}] ${x}`), '```', ''); continue; }
       const g = r.gate;
       md.push(`#### #${r.run}（${g.ok ? '通った' : '落ちた'}・囲み ${g.tokens}・unknown ${JSON.stringify(g.unknown)}・leak ${JSON.stringify(g.leak)}・malformed ${g.malformed}・partial ${JSON.stringify(g.partial)}）`, '',
