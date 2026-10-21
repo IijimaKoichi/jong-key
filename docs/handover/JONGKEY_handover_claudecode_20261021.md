@@ -78,3 +78,10 @@
 - rev.3 **9版目**: `billing_customers`・`group_plans` を買った人で1行（段階・猶予・未結びの理由）・付け替えないトリガーは「値 → 別の値」だけ止める・`can_table` の (b)(c)・予約と結ぶは持ち主だけ・通知の反映の書き直し・物理削除で未結び。検証 **220/220**、変異で落ちる [VERIFIED]
 - 公式で確かめた [VERIFIED]: Apple の段階の上げ下げ・Google の切り替え（購入トークンが変わる）・RevenueCat の段階の変更の通知の順・猶予（`BILLING_ISSUE`・`grace_period_expires_date`）
 - **次の一手**: 9版目の相互レビュー（Codex Astra＋Fable。本人の了承待ち。依頼文に backups/ を読まない）→ TBD-017・TBD-018
+
+### 追記4（同日・9版目の相互レビュー）
+
+- 相互レビュー（Codex Astra 123,866 tokens・Fable 147,605 tokens）。原文 `docs/90_開発管理/codex-reviews/2026-10-21-02-rev3-v9-plan.md`、裁定 `LEDGER.md` の C9-1〜7・C9-ALT-01・F9-1〜14（全部採用か一部採用）
+- 本人の答え → **DEC-043**: 予約を前のグループより優先・1グループの予約は24時間ほかの持ち主を断る・猶予の後も14日は前の人の枠を残す・Apple の支払いの猶予は16日・TRANSFER で1人に2つは起きない前提（起きたら運用へ）
+- 直したこと: restore_group で持ち主を見直す・TRANSFER はグループに残す（DEC-034 決定4 どおり）・1グループに結ばれている行は1つを部分一意の索引で・`last_group_id`・`expired`・枠を空ける前に前の人を取り直す・清算を解く判定は猶予を含む・`get_or_create_billing_customer`・aliases の照合の順・`is_paid` と読める人・`grace_until` は毎回上書き・棚卸し D-17・D-53。検証 **227/227**、変異で落ちる [VERIFIED]
+- **次の一手**: TBD-017（卓の日の実況を誰が起動するか）・TBD-018（広告の事業者）。設計の大きな組み替えがまた入ったら相互レビュー
