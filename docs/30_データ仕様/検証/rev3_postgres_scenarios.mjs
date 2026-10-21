@@ -13,6 +13,8 @@
 // 8版目（2026-10-21。DEC-033〜038）: group_plans の store・bound_at・未結び（group_id NULL）・付け替えないトリガー、
 //   circle_plan_reservations・billing_events・billing_syncs・ad_interstitials・ai_commentary_usage.count >= 0 を足し、
 //   末尾の「23」で試す。can_table に (c) 未結びのサークルプランを持つ買った人 を足した
+//   8版目のレビュー（C8・F8）: ai_commentary_usage・ai_commentary_hanchans を ai_commentary_attempts に置き換え、
+//   billing_events に識別子と再試行の列、billing_syncs に app_user_id・rc_request_date を足した
 import { readFileSync } from 'node:fs';
 const [pgliteUrl, draftPath] = process.argv.slice(2);
 const { PGlite } = await import(pgliteUrl);
@@ -271,8 +273,8 @@ async function stage(db, label) {
   await db.query(`insert into hand_wins (hanchan_id, hand_seq, win_order, winner_seat, win_points) values ($1, 1, 1, 0, 32000)`, [h]);
   await db.query(`insert into hanchan_yakuman (hanchan_id, seat, hand_seq, name) values ($1, 0, 1, '国士無双')`, [h]);
   await db.query(`insert into hanchan_revisions (hanchan_id, revision, before, calc_version, changed_by) values ($1, 0, '{}', 1, $2)`, [h, owner]);
-  await db.query(`insert into ai_commentary_usage (group_id, used_on, kind, count) values ($1, current_date, 'table', 1)`, [g]);
-  await db.query(`insert into ai_commentary_hanchans (hanchan_id, status) values ($1, 'done')`, [h]);  // 7版目 C7-4
+  await db.query(`insert into ai_commentary_attempts (group_id, used_on, kind, hanchan_id, status, finished_at) values ($1, current_date, 'table', $2, 'done', now())`, [g, h]);  // 7版目 C7-4・8版目 C8-6
+  await db.query(`insert into ai_commentary_attempts (group_id, used_on, kind, status, finished_at) values ($1, current_date, 'manual', 'done', now())`, [g]);
   await db.query(`insert into session_events (session_id, group_id, kind, hanchan_id, revision, actor_user_id) values ($1, $2, 'corrected', $3, 0, $4)`, [s, g, h, owner]);  // 7版目
   const claimSecond = (await one(db, `insert into player_claims (player_id, claimant_user_id, method, status, decided_by) values ($1, $2, 'owner-link', 'linked', $3) returning id`, [pl[1], second, owner])).id;
   const claimMember = (await one(db, `insert into player_claims (player_id, claimant_user_id, method, status, decided_by) values ($1, $2, 'owner-link', 'linked', $3) returning id`, [pl[2], member, owner])).id;
@@ -280,7 +282,7 @@ async function stage(db, label) {
   await db.query(`insert into circle_plan_reservations (user_id, group_id) values ($1, $2)`, [newbie, g]);  // 8版目
   await db.query(`insert into ad_interstitials (user_id, shown_on) values ($1, current_date)`, [newbie]);  // 8版目
   await db.query(`insert into billing_events (event_id, type, app_user_id, environment, processed_at, outcome) values ($1, 'INITIAL_PURCHASE', $2, 'PRODUCTION', now(), 'applied')`, [label + '-ev', owner]);
-  await db.query(`insert into billing_syncs (user_id, event_id) values ($1, $2)`, [owner, label + '-ev']);
+  await db.query(`insert into billing_syncs (app_user_id, user_id, event_id, rc_request_date) values ($1::text, $1::uuid, $2, now())`, [owner, label + '-ev']);
   return { g, plan, owner, second, member, newbie, pl, rv, lt, s, h, claimSecond, claimMember };
 }
 
@@ -593,7 +595,7 @@ const purge = [
   `delete from hand_players where hanchan_id in (select h.id from hanchans h join sessions s on s.id = h.session_id where s.group_id = $1)`,
   `delete from hands where hanchan_id in (select h.id from hanchans h join sessions s on s.id = h.session_id where s.group_id = $1)`,
   `delete from hanchan_seats where session_id in (select id from sessions where group_id = $1)`,
-  `delete from ai_commentary_hanchans where hanchan_id in (select h.id from hanchans h join sessions s on s.id = h.session_id where s.group_id = $1)`,
+  `delete from ai_commentary_attempts where hanchan_id in (select h.id from hanchans h join sessions s on s.id = h.session_id where s.group_id = $1)`,
   `delete from hanchans where session_id in (select id from sessions where group_id = $1)`,
   `delete from session_events where group_id = $1`,
   `delete from session_players where group_id = $1`,
@@ -606,7 +608,7 @@ const purge = [
   `delete from group_players where group_id = $1`,
   `delete from group_memberships where group_id = $1`,
   `delete from invites where group_id = $1`,
-  `delete from ai_commentary_usage where group_id = $1`,
+  `delete from ai_commentary_attempts where group_id = $1`,
   `delete from rule_version_labels where rule_version_id in (select id from rule_versions where group_id = $1)`,
   `delete from rule_versions where group_id = $1`,
   `delete from groups where id = $1`,
@@ -626,7 +628,7 @@ const purge = [
   const preset = (await one(db, `insert into rule_versions (group_id, schema_version, snapshot) values (null, 1, '{"playerCount":4}') returning id`)).id;
   const tables = ['groups', 'group_memberships', 'group_players', 'invites', 'player_claims', 'group_plans', 'group_plan_seats', 'rule_versions', 'rule_version_labels',
     'live_tables', 'sessions', 'session_players', 'hanchans', 'hanchan_seats', 'hanchan_awards', 'hands', 'hand_players', 'hand_wins',
-    'hanchan_yakuman', 'hanchan_revisions', 'ai_commentary_usage', 'ai_commentary_hanchans', 'session_events', 'circle_plan_reservations'];
+    'hanchan_yakuman', 'hanchan_revisions', 'ai_commentary_attempts', 'session_events', 'circle_plan_reservations'];
   const before = {};
   for (const t of tables) before[t] = await count(db, `select count(*) from ${t}`);
   const personBefore = { ent: await count(db, `select count(*) from user_entitlements`), ja: await count(db, `select count(*) from join_attempts`),
@@ -679,10 +681,9 @@ console.log('— 22: 7版目の CHECK（DEC-024・027・028・F7-12）—');
   await expectOk(db, '賞の単位 P（p）は入る（DEC-023）', `insert into hanchan_awards (hanchan_id, seat, kind, unit, amount) values ($1, 0, 'tobi', 'p', 1000)`, [A.h]);
   await expectFail(db, '賞の単位は p・pt・chip だけ', 'hanchan_awards_unit_check',
     `insert into hanchan_awards (hanchan_id, seat, kind, unit, amount) values ($1, 0, 'tobi', 'yen', 1000)`, [A.h]);
-  await expectOk(db, '実況は1半荘1行（on conflict do nothing で2本目は確保できない。C7-4）',
-    `insert into ai_commentary_hanchans (hanchan_id, status) values ($1, 'pending') on conflict do nothing`, [A.h]);
-  mark(await count(db, `select count(*) from ai_commentary_hanchans where hanchan_id = $1`, [A.h]) === 1 &&
-    (await one(db, `select status from ai_commentary_hanchans where hanchan_id = $1`, [A.h])).status === 'done', '2本目の確保は前の行を変えない');
+  await expectFail(db, '実況は1半荘1回（done の行がある半荘に2本目の枠は取れない。C7-4・8版目は一意の索引）', 'ai_commentary_attempts_one_per_hanchan',
+    `insert into ai_commentary_attempts (group_id, used_on, kind, hanchan_id, status) values ($1, current_date, 'table', $2, 'pending')`, [A.g, A.h]);
+  mark(await count(db, `select count(*) from ai_commentary_attempts where hanchan_id = $1 and status = 'done'`, [A.h]) === 1, '2本目は前の行を変えない');
 }
 
 console.log('— 22: 7版目の列も退会で NULL（F7 の自己チェック #1）—');
@@ -798,7 +799,7 @@ console.log('— 22: ゴミ箱の完全削除の順（§3 の連鎖の表）—'
   const purgeHanchan = [
     `delete from hanchan_yakuman where hanchan_id = $1`, `delete from hand_wins where hanchan_id = $1`, `delete from hand_players where hanchan_id = $1`,
     `delete from hands where hanchan_id = $1`, `delete from hanchan_awards where hanchan_id = $1`, `delete from hanchan_seats where hanchan_id = $1`,
-    `delete from hanchan_revisions where hanchan_id = $1`, `delete from ai_commentary_hanchans where hanchan_id = $1`, `delete from hanchans where id = $1`];
+    `delete from hanchan_revisions where hanchan_id = $1`, `delete from ai_commentary_attempts where hanchan_id = $1`, `delete from hanchans where id = $1`];
   await expectFail(db, '半荘を子より先に消すと外部キーで止まる', 'foreign key', `delete from hanchans where id = $1`, [A.h]);
   let failed = null;
   for (const q of purgeHanchan) { try { await db.query(q, [A.h]); } catch (e) { failed = q + ' / ' + e.message; break; } }
@@ -847,6 +848,7 @@ console.log('— 23: 8版目の課金・予約・広告・実況の回数（DEC-
     `update group_plans set group_id = $1 where id = $2`, [A.g, unbound]);
   await expectFail(db, '結んだプランを未結びに戻すのも止まる', 'group_plans are bound once',
     `update group_plans set group_id = null, bound_at = null where id = $1`, [unbound]);
+  await expectOk(db, '同じグループで結び直す（通知の再送）は通る（F8-13）', `update group_plans set group_id = $1 where id = $2`, [B.g, unbound]);
   await expectOk(db, '結んだ後も期限と買った人は直せる（更新・付け替えの通知）', `update group_plans set expires_at = now() + interval '60 days', purchaser_user_id = $1 where id = $2`, [B.owner, unbound]);
   // circle_plan_reservations
   await expectFail(db, '所属していないグループは予約できない（所属への外部キー）', 'foreign key',
@@ -860,19 +862,45 @@ console.log('— 23: 8版目の課金・予約・広告・実況の回数（DEC-
   await expectFail(db, '全画面の広告は1人1日1回（同じ日の2行目は主キーで止まる）', 'ad_interstitials_pkey',
     `insert into ad_interstitials (user_id, shown_on) values ($1, current_date)`, [A.newbie]);
   await expectOk(db, '次の日は出せる', `insert into ad_interstitials (user_id, shown_on) values ($1, current_date + 1)`, [A.newbie]);
-  // ai_commentary_usage
-  await expectFail(db, '実況の回数は 0 より下に戻せない（枠を取って戻す形の見張り）', 'ai_commentary_usage_count_check',
-    `update ai_commentary_usage set count = count - 2 where group_id = $1 and kind = 'table'`, [A.g]);
+  // ai_commentary_attempts（8版目のレビュー C8-6・F8-5・ALT-02）
+  const used = async g => count(db, `select count(*) from ai_commentary_attempts where group_id = $1 and used_on = current_date and kind = 'manual'
+    and (status = 'done' or (status = 'pending' and started_at > now() - interval '5 minutes'))`, [g]);
+  const pend = (await one(db, `insert into ai_commentary_attempts (group_id, used_on, kind, status) values ($1, current_date, 'manual', 'pending') returning id`, [B.g])).id;
+  mark(await used(B.g) === 2, '手入力の日: done 1件＋取ったばかりの pending 1件で2回ぶん（3回目の枠は取れない）');
+  await db.query(`update ai_commentary_attempts set started_at = now() - interval '10 minutes' where id = $1`, [pend]);
+  mark(await used(B.g) === 1, '時効を過ぎた pending は数えない（落ちた試みが枠を塞がない）');
+  await expectOk(db, '時効の pending は failed へ直せる', `update ai_commentary_attempts set status = 'failed', finished_at = now() where id = $1`, [pend]);
+  await expectFail(db, 'pending でないのに終わった時刻が無いと CHECK で止まる', 'ai_commentary_attempts_check1',
+    `insert into ai_commentary_attempts (group_id, used_on, kind, status) values ($1, current_date, 'manual', 'failed')`, [B.g]);
+  await expectFail(db, '卓の日の試みは半荘を指す（手入力の日は指さない）', 'ai_commentary_attempts_check',
+    `insert into ai_commentary_attempts (group_id, used_on, kind, status) values ($1, current_date, 'table', 'pending')`, [B.g]);
+  await db.query(`update ai_commentary_attempts set status = 'failed' where hanchan_id = $1`, [B.h]);
+  await expectOk(db, '卓の日: failed の後は同じ半荘でまた枠を取れる（DEC-033 の［もう一度作る］）',
+    `insert into ai_commentary_attempts (group_id, used_on, kind, hanchan_id, status) values ($1, current_date, 'table', $2, 'pending')`, [B.g, B.h]);
+  await expectFail(db, '卓の日: pending の間は同じ半荘で2本目を取れない', 'ai_commentary_attempts_one_per_hanchan',
+    `insert into ai_commentary_attempts (group_id, used_on, kind, hanchan_id, status) values ($1, current_date, 'table', $2, 'pending')`, [B.g, B.h]);
   // billing_events
   await expectFail(db, '同じ event の id は二度入らない', 'billing_events_pkey',
     `insert into billing_events (event_id, type, app_user_id, environment) values ('A-ev', 'RENEWAL', 'x', 'PRODUCTION')`);
+  await expectOk(db, 'TRANSFER の通知は app_user_id 無しで受け取れる（F8-1。項目は公式で確かめた）',
+    `insert into billing_events (event_id, type, transferred_from, transferred_to, environment) values ('TR-ev', 'TRANSFER', '{old}', '{new}', 'PRODUCTION')`);
+  await expectFail(db, 'TRANSFER は移動元と移動先を持つ', 'billing_events_check1',
+    `insert into billing_events (event_id, type, environment) values ('TR2-ev', 'TRANSFER', 'PRODUCTION')`);
+  await expectFail(db, 'TRANSFER 以外は app_user_id を持つ', 'billing_events_check2',
+    `insert into billing_events (event_id, type, environment) values ('R2-ev', 'RENEWAL', 'PRODUCTION')`);
+  await expectOk(db, '一時的な失敗は outcome を付けずに再試行の列だけ進める（C8-4・F8-3）',
+    `update billing_events set attempts = attempts + 1, next_try_at = now() + interval '5 minutes', last_error = 'timeout' where event_id = 'TR-ev'`);
+  mark(await count(db, `select count(*) from billing_events where processed_at is null and next_try_at <= now()`) === 0
+    && await count(db, `select count(*) from billing_events where processed_at is null`) === 1, '再試行の待ちの行は、時刻が来るまで拾われない');
   await expectOk(db, 'SANDBOX の通知も受け取りは記録できる', `insert into billing_events (event_id, type, app_user_id, environment, processed_at, outcome) values ('S-ev', 'RENEWAL', 'x', 'SANDBOX', now(), 'skipped_sandbox')`);
   await expectFail(db, '環境は PRODUCTION・SANDBOX だけ', 'billing_events_environment_check',
     `insert into billing_events (event_id, type, app_user_id, environment) values ('T-ev', 'RENEWAL', 'x', 'TEST')`);
   await expectFail(db, '反映した時刻と結果は揃って入る', 'billing_events_check',
     `insert into billing_events (event_id, type, app_user_id, environment, processed_at) values ('P-ev', 'RENEWAL', 'x', 'PRODUCTION', now())`);
   await expectFail(db, '反映の記録は受け取った通知を指す', 'foreign key',
-    `insert into billing_syncs (user_id, event_id) values ($1, 'no-such-ev')`, [A.owner]);
+    `insert into billing_syncs (app_user_id, user_id, event_id, rc_request_date) values ($1::text, $1::uuid, 'no-such-ev', now())`, [A.owner]);
+  await expectOk(db, '通知を保存期間で消しても反映の記録は残る（F8-9）', `delete from billing_events where event_id = 'B-ev'`);
+  mark(await count(db, `select count(*) from billing_syncs where app_user_id = $1 and event_id is null`, [B.owner]) === 1, '反映の記録の event_id だけ NULL');
   // 退会
   await expectOk(db, '予約・広告・反映の記録がある人の退会が通る', `select delete_account($1)`, [A.newbie]);
   mark(await count(db, `select count(*) from circle_plan_reservations where user_id = $1`, [A.newbie]) === 0

@@ -17,12 +17,12 @@
 ✓ 最後の持ち主が退会しても、持ち主は自動で誰にも渡らない（DEC-008 決定4）
 ✓ グループと残りの所属者3人はそのまま
 — 15: 所属の削除・退会による後始末（RPC の経路は試していない。REV-PLAN-026）—
-✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"ea7a63a8-b00b-42fe-8110-2668fc439015"}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"65b978ee-4317-4575-82b1-37cac47872c6"}
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の承認者（持ち主）は残る
-✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の claim の行は残り、申請者はそのまま — {"claimant_user_id":"e02ddf4b-1592-4cd6-a875-487a3485c3c0"}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の claim の行は残り、申請者はそのまま — {"claimant_user_id":"3cbb6b5b-c1d6-456b-bde6-ad584083572b"}
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: 抜けた人は A の所属者ではない
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の所属は残る
-✓ 退会（delete_account）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"40884ba5-8eba-493e-809d-0b5e1163acad"}
+✓ 退会（delete_account）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"fa07ca50-d5a1-40e3-9c1a-1d13c3671db8"}
 ✓ 退会（delete_account）: A の claim の承認者（持ち主）は残る
 ✓ 退会（delete_account）: B の claim の行は残り、申請者は NULL — {"claimant_user_id":null}
 ✓ 退会（delete_account）: 抜けた人は A の所属者ではない
@@ -125,8 +125,8 @@
 ✓ 途中流局の種類は決めた5つだけ — 狙いどおり拒否: new row for relation "hands" violates check constraint "hands_abort_kind_check"
 ✓ 賞の単位 P（p）は入る（DEC-023）
 ✓ 賞の単位は p・pt・chip だけ — 狙いどおり拒否: new row for relation "hanchan_awards" violates check constraint "hanchan_awards_unit_check"
-✓ 実況は1半荘1行（on conflict do nothing で2本目は確保できない。C7-4）
-✓ 2本目の確保は前の行を変えない
+✓ 実況は1半荘1回（done の行がある半荘に2本目の枠は取れない。C7-4・8版目は一意の索引） — 狙いどおり拒否: duplicate key value violates unique constraint "ai_commentary_attempts_one_per_hanchan"
+✓ 2本目は前の行を変えない
 — 22: 7版目の列も退会で NULL（F7 の自己チェック #1）—
 ✓ 清算した人・消した人・記録の人の退会が通る
 ✓ closed_by・sessions.deleted_by・hanchans.deleted_by・session_events.actor_user_id が NULL — {"s":0,"h":0,"e":0}
@@ -187,6 +187,7 @@
 ✓ 未結びのプランを後からグループに結べる（NULL → 値の1回）
 ✓ 結んだプランを別のグループへ付け替えると止まる（DEC-037 決定4） — 狙いどおり拒否: group_plans are bound once
 ✓ 結んだプランを未結びに戻すのも止まる — 狙いどおり拒否: group_plans are bound once
+✓ 同じグループで結び直す（通知の再送）は通る（F8-13）
 ✓ 結んだ後も期限と買った人は直せる（更新・付け替えの通知）
 ✓ 所属していないグループは予約できない（所属への外部キー） — 狙いどおり拒否: insert or update on table "circle_plan_reservations" violates foreign key constraint "circle_plan_reservations_group_id_user_id_fkey"
 ✓ 所属しているグループは予約できる
@@ -194,16 +195,29 @@
 ✓ グループを抜けたら、そのグループへの予約は消える
 ✓ 全画面の広告は1人1日1回（同じ日の2行目は主キーで止まる） — 狙いどおり拒否: duplicate key value violates unique constraint "ad_interstitials_pkey"
 ✓ 次の日は出せる
-✓ 実況の回数は 0 より下に戻せない（枠を取って戻す形の見張り） — 狙いどおり拒否: new row for relation "ai_commentary_usage" violates check constraint "ai_commentary_usage_count_check"
+✓ 手入力の日: done 1件＋取ったばかりの pending 1件で2回ぶん（3回目の枠は取れない）
+✓ 時効を過ぎた pending は数えない（落ちた試みが枠を塞がない）
+✓ 時効の pending は failed へ直せる
+✓ pending でないのに終わった時刻が無いと CHECK で止まる — 狙いどおり拒否: new row for relation "ai_commentary_attempts" violates check constraint "ai_commentary_attempts_check1"
+✓ 卓の日の試みは半荘を指す（手入力の日は指さない） — 狙いどおり拒否: new row for relation "ai_commentary_attempts" violates check constraint "ai_commentary_attempts_check"
+✓ 卓の日: failed の後は同じ半荘でまた枠を取れる（DEC-033 の［もう一度作る］）
+✓ 卓の日: pending の間は同じ半荘で2本目を取れない — 狙いどおり拒否: duplicate key value violates unique constraint "ai_commentary_attempts_one_per_hanchan"
 ✓ 同じ event の id は二度入らない — 狙いどおり拒否: duplicate key value violates unique constraint "billing_events_pkey"
+✓ TRANSFER の通知は app_user_id 無しで受け取れる（F8-1。項目は公式で確かめた）
+✓ TRANSFER は移動元と移動先を持つ — 狙いどおり拒否: new row for relation "billing_events" violates check constraint "billing_events_check1"
+✓ TRANSFER 以外は app_user_id を持つ — 狙いどおり拒否: new row for relation "billing_events" violates check constraint "billing_events_check2"
+✓ 一時的な失敗は outcome を付けずに再試行の列だけ進める（C8-4・F8-3）
+✓ 再試行の待ちの行は、時刻が来るまで拾われない
 ✓ SANDBOX の通知も受け取りは記録できる
 ✓ 環境は PRODUCTION・SANDBOX だけ — 狙いどおり拒否: new row for relation "billing_events" violates check constraint "billing_events_environment_check"
 ✓ 反映した時刻と結果は揃って入る — 狙いどおり拒否: new row for relation "billing_events" violates check constraint "billing_events_check"
 ✓ 反映の記録は受け取った通知を指す — 狙いどおり拒否: insert or update on table "billing_syncs" violates foreign key constraint "billing_syncs_event_id_fkey"
+✓ 通知を保存期間で消しても反映の記録は残る（F8-9）
+✓ 反映の記録の event_id だけ NULL
 ✓ 予約・広告・反映の記録がある人の退会が通る
 ✓ 退会で予約と広告の行が消える
 ✓ 反映の記録がある持ち主の退会も通る
 ✓ 反映の記録は残り、user_id だけ NULL
 ✓ 受け取った通知は退会で消えない（保存期間は TBD-006）
 
-189/189 が期待どおり
+203/203 が期待どおり
