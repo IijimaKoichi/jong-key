@@ -17,12 +17,12 @@
 ✓ 最後の持ち主が退会しても、持ち主は自動で誰にも渡らない（DEC-008 決定4）
 ✓ グループと残りの所属者3人はそのまま
 — 15: 所属の削除・退会による後始末（RPC の経路は試していない。REV-PLAN-026）—
-✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"faf81c00-5b29-48c1-ac54-258523ac9ddd"}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"5074ea63-c01b-4b1e-8875-5576fa00706c"}
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の承認者（持ち主）は残る
-✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の claim の行は残り、申請者はそのまま — {"claimant_user_id":"96159cb1-1f70-4613-8f39-c8fa2077d585"}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の claim の行は残り、申請者はそのまま — {"claimant_user_id":"871f95fe-f964-4f0f-91cc-f6d4de3e9ffc"}
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: 抜けた人は A の所属者ではない
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の所属は残る
-✓ 退会（delete_account）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"b729d899-ee0a-4507-88ea-09d42034685c"}
+✓ 退会（delete_account）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"034ef9cc-6016-4bfe-8713-ee90f6727545"}
 ✓ 退会（delete_account）: A の claim の承認者（持ち主）は残る
 ✓ 退会（delete_account）: B の claim の行は残り、申請者は NULL — {"claimant_user_id":null}
 ✓ 退会（delete_account）: 抜けた人は A の所属者ではない
@@ -244,5 +244,32 @@
 ✓ 買い直しで前のグループ（last_group_id）へ戻す（DEC-041 決定1）
 ✓ 課金用の ID がある人の退会が通る
 ✓ 退会で課金用の ID は残り、アカウントとの対応だけ切れる（DEC-042 決定2）
+— 25: 10版目の実況（前回の日の分・名前が変わったら消す・押せる人・自動の呼び出し。DEC-044〜046）—
+✓ 対局日は端末の値でなく、トリガーがセッションから写す
+✓ 同じ対局日のもう1つの卓（別のセッション）の文は並べて残る（DEC-046 決定1）
+✓ ほかの対局日の行が残っていると、別の日の文は足せない（1グループ1日） — 狙いどおり拒否: ai_commentaries keep one day per group
+✓ 前の日の行を先に消せば、別の日の文を足せる（RPC は同じトランザクションで消して足す）
+✓ ほかのグループの日には効かない（B は今日の分のまま）
+✓ 卓の日の文は1半荘1行 — 狙いどおり拒否: duplicate key value violates unique constraint "ai_commentaries_one_per_hanchan"
+✓ 卓の日の文は半荘を指す — 狙いどおり拒否: new row for relation "ai_commentaries" violates check constraint "ai_commentaries_check"
+✓ ほかのグループのセッションは指せない — 狙いどおり拒否: insert or update on table "ai_commentaries" violates foreign key constraint "ai_commentaries_session_id_group_id_fkey"
+✓ ほかのセッションの半荘は指せない — 狙いどおり拒否: insert or update on table "ai_commentaries" violates foreign key constraint "ai_commentaries_hanchan_id_session_id_fkey"
+✓ 文を残したまま半荘を消すと外部キーで止まる（ゴミ箱の完全削除の順） — 狙いどおり拒否: update or delete on table "hanchans" violates foreign key constraint "hanchan_seats_hanchan_id_session_id_fkey" on table "hanchan_seats"
+✓ 色だけ変えても文は消えない
+✓ 枠の表示名を変えると、そのグループの文が全部消える（ほかのグループは残る）
+✓ 連携している人が抜けると（所属の削除の set null）文が消える
+✓ 連携している人が退会すると文が消える
+✓ 手入力の日の試みに auto は無い（押したときだけ） — 狙いどおり拒否: new row for relation "ai_commentary_attempts" violates check constraint "ai_commentary_attempts_check2"
+✓ 卓の日の試みは auto で取れる
+✓ 1半荘の試みは、状態を問わず行の数で数える（failed 1＋pending 1＝2行）
+✓ サークルのグループ: 持ち主と席の人は押せる（DEC-045 決定2）
+✓ サークルのグループ: 席でない顔ぶれ（個人プランの人も）と枠の無い人は押せない
+✓ サークルのグループでも、卓を開いた本人は押せる
+✓ 支払いの猶予の間はサークルのグループのまま（席でない顔ぶれは押せない）
+✓ 猶予の後（枠は結ばれたまま）は個人プランの卓の決まり: 顔ぶれは押せ、枠の無い人は押せない
+✓ 個人プランの卓: 卓を開いた人とその日の顔ぶれ（無料の人も）は押せる（DEC-045 決定1）
+✓ 個人プランの卓: 持ち主でも、その日に卓にいなければ押せない
+✓ グループを抜けた顔ぶれは押せない
+✓ 消されたグループでは卓を開いた人も押せない
 
-227/227 が期待どおり
+253/253 が期待どおり

@@ -19,6 +19,9 @@
 //   can_table の (b) は猶予を含む期限、(c) は未結びか結んだグループが消されている。末尾の「24」で試す。
 //   検証のための補助 t_rc(u)（買った人の課金用の ID を作る）は本文の関数ではない
 //   9版目のレビュー（C9・F9）: 1グループに結ばれている行は1つ（部分一意の索引）・last_group_id・expired・清算を解く判定は猶予を含む
+// 10版目（DEC-044〜046）: groups.last_ai_commentary を ai_commentaries（前回の日の分・1グループ1日のトリガー・名前が変わったら消すトリガー）に置き換え、
+//   ai_commentary_attempts.invoked を足した。舞台と物理削除・ゴミ箱の完全削除の順に ai_commentaries を足し、末尾の「25」で試す。
+//   判定の補助 private.can_press_table_commentary（v10Functions）は本文 §3b の5つ目のとおりに書いたもので、RPC そのものではない
 import { readFileSync } from 'node:fs';
 const [pgliteUrl, draftPath] = process.argv.slice(2);
 const { PGlite } = await import(pgliteUrl);
@@ -48,6 +51,23 @@ const judgeFunctions = `
       or exists (select 1 from public.group_plans p left join public.groups pg on pg.id = p.group_id
         where p.purchaser_user_id = auth.uid() and greatest(p.expires_at, coalesce(p.grace_until, p.expires_at)) > now()
           and (p.group_id is null or pg.deleted_at is not null)))
+  $f$;`;
+
+// 10版目の判定の補助関数（本文 §3b の5つ目・DEC-045）
+const v10Functions = `
+  create function private.can_press_table_commentary(hid uuid) returns bool language sql stable security definer set search_path = '' as $f$
+    with x as (select s.group_id, s.id as sid, t.started_by from public.hanchans h join public.sessions s on s.id = h.session_id
+               left join public.live_tables t on t.id = s.live_table_id where h.id = hid)
+    select coalesce((select private.is_member(x.group_id) and (
+      x.started_by = auth.uid()
+      or case when exists (select 1 from public.group_plans p where p.group_id = x.group_id and greatest(p.expires_at, coalesce(p.grace_until, p.expires_at)) > now())
+        then private.is_owner(x.group_id) or exists (
+          select 1 from public.group_plans p
+          join lateral (select s.user_id, row_number() over (order by s.assigned_at, s.user_id) as rn from public.group_plan_seats s where s.plan_id = p.id) y on true
+          where p.group_id = x.group_id and greatest(p.expires_at, coalesce(p.grace_until, p.expires_at)) > now() and y.user_id = auth.uid() and y.rn <= p.seats)
+        else exists (select 1 from public.session_players sp join public.group_players gp on gp.id = sp.player_id
+          where sp.session_id = x.sid and gp.linked_user_id = auth.uid())
+      end) from x), false)
   $f$;`;
 
 // 7版目の判定の補助関数（本文 §3d・§3b・DEC-029・030・032）。now は引数で受け、境界を試せるようにする
@@ -152,6 +172,7 @@ async function fresh({ withReleaseTrigger = true, naiveRuleTrigger = false } = {
     create trigger rv_frozen before update or delete on rule_versions for each row execute function rv_frozen();`);
   await db.exec(judgeFunctions);
   await db.exec(v7Functions);
+  await db.exec(v10Functions);
   // 本文 §1: 所属が消えたときの後始末（ロックの要らない分だけ。claim の申請者を NULL）
   await db.exec(`
     create function membership_gone() returns trigger language plpgsql as $f$
@@ -283,6 +304,8 @@ async function stage(db, label) {
   await db.query(`insert into hanchan_revisions (hanchan_id, revision, before, calc_version, changed_by) values ($1, 0, '{}', 1, $2)`, [h, owner]);
   await db.query(`insert into ai_commentary_attempts (group_id, used_on, kind, hanchan_id, status, finished_at) values ($1, current_date, 'table', $2, 'done', now())`, [g, h]);  // 7版目 C7-4・8版目 C8-6
   await db.query(`insert into ai_commentary_attempts (group_id, used_on, kind, status, finished_at) values ($1, current_date, 'manual', 'done', now())`, [g]);
+  await db.query(`insert into ai_commentaries (group_id, session_id, played_on, kind, hanchan_id, body) values ($1, $2, current_date, 'table', $3, '{}')`, [g, s, h]);  // 10版目
+  await db.query(`insert into ai_commentaries (group_id, session_id, played_on, kind, body) values ($1, $2, current_date, 'manual', '{}')`, [g, s]);
   await db.query(`insert into session_events (session_id, group_id, kind, hanchan_id, revision, actor_user_id) values ($1, $2, 'corrected', $3, 0, $4)`, [s, g, h, owner]);  // 7版目
   const claimSecond = (await one(db, `insert into player_claims (player_id, claimant_user_id, method, status, decided_by) values ($1, $2, 'owner-link', 'linked', $3) returning id`, [pl[1], second, owner])).id;
   const claimMember = (await one(db, `insert into player_claims (player_id, claimant_user_id, method, status, decided_by) values ($1, $2, 'owner-link', 'linked', $3) returning id`, [pl[2], member, owner])).id;
@@ -607,6 +630,7 @@ const purge = [
   `delete from hands where hanchan_id in (select h.id from hanchans h join sessions s on s.id = h.session_id where s.group_id = $1)`,
   `delete from hanchan_seats where session_id in (select id from sessions where group_id = $1)`,
   `delete from ai_commentary_attempts where hanchan_id in (select h.id from hanchans h join sessions s on s.id = h.session_id where s.group_id = $1)`,
+  `delete from ai_commentaries where group_id = $1`,
   `delete from hanchans where session_id in (select id from sessions where group_id = $1)`,
   `delete from session_events where group_id = $1`,
   `delete from session_players where group_id = $1`,
@@ -640,7 +664,7 @@ const purge = [
   const preset = (await one(db, `insert into rule_versions (group_id, schema_version, snapshot) values (null, 1, '{"playerCount":4}') returning id`)).id;
   const tables = ['groups', 'group_memberships', 'group_players', 'invites', 'player_claims', 'group_plan_seats', 'rule_versions', 'rule_version_labels',
     'live_tables', 'sessions', 'session_players', 'hanchans', 'hanchan_seats', 'hanchan_awards', 'hands', 'hand_players', 'hand_wins',
-    'hanchan_yakuman', 'hanchan_revisions', 'ai_commentary_attempts', 'session_events', 'circle_plan_reservations'];
+    'hanchan_yakuman', 'hanchan_revisions', 'ai_commentary_attempts', 'session_events', 'circle_plan_reservations', 'ai_commentaries'];
   const before = {};
   for (const t of tables) before[t] = await count(db, `select count(*) from ${t}`);
   const personBefore = { ent: await count(db, `select count(*) from user_entitlements`), ja: await count(db, `select count(*) from join_attempts`),
@@ -814,7 +838,7 @@ console.log('— 22: ゴミ箱の完全削除の順（§3 の連鎖の表）—'
   const purgeHanchan = [
     `delete from hanchan_yakuman where hanchan_id = $1`, `delete from hand_wins where hanchan_id = $1`, `delete from hand_players where hanchan_id = $1`,
     `delete from hands where hanchan_id = $1`, `delete from hanchan_awards where hanchan_id = $1`, `delete from hanchan_seats where hanchan_id = $1`,
-    `delete from hanchan_revisions where hanchan_id = $1`, `delete from ai_commentary_attempts where hanchan_id = $1`, `delete from hanchans where id = $1`];
+    `delete from hanchan_revisions where hanchan_id = $1`, `delete from ai_commentary_attempts where hanchan_id = $1`, `delete from ai_commentaries where hanchan_id = $1`, `delete from hanchans where id = $1`];
   await expectFail(db, '半荘を子より先に消すと外部キーで止まる', 'foreign key', `delete from hanchans where id = $1`, [A.h]);
   let failed = null;
   for (const q of purgeHanchan) { try { await db.query(q, [A.h]); } catch (e) { failed = q + ' / ' + e.message; break; } }
@@ -824,7 +848,7 @@ console.log('— 22: ゴミ箱の完全削除の順（§3 の連鎖の表）—'
   await expectFail(db, '日を記録より先に消すと外部キーで止まる', 'foreign key', `delete from sessions where id = $1`, [A.s]);
   await expectFail(db, '卓を日より先に消すと外部キーで止まる', 'foreign key', `delete from live_tables where id = $1`, [A.lt]);
   failed = null;
-  for (const q of [`delete from session_events where session_id = $1`, `delete from session_players where session_id = $1`, `delete from sessions where id = $1`]) {
+  for (const q of [`delete from ai_commentaries where session_id = $1`, `delete from session_events where session_id = $1`, `delete from session_players where session_id = $1`, `delete from sessions where id = $1`]) {
     try { await db.query(q, [A.s]); } catch (e) { failed = q + ' / ' + e.message; break; }
   }
   if (failed === null) { try { await db.query(`delete from live_tables where id = $1`, [A.lt]); } catch (e) { failed = 'live_tables / ' + e.message; } }
@@ -994,5 +1018,80 @@ console.log('— 24: 9版目のサークルプラン（1グループ1つ・課�
     '退会で課金用の ID は残り、アカウントとの対応だけ切れる（DEC-042 決定2）');
 }
 
+console.log('— 25: 10版目の実況（前回の日の分・名前が変わったら消す・押せる人・自動の呼び出し。DEC-044〜046）—');
+{
+  const db = await fresh();
+  const A = await stage(db, 'A');
+  const B = await stage(db, 'B');
+  const rows = async g => count(db, `select count(*) from ai_commentaries where group_id = $1`, [g]);
+  const cp = async (u, h) => { await as(db, u); return (await one(db, `select private.can_press_table_commentary($1) as v`, [h])).v; };
+  // 1グループ1日
+  await db.query(`insert into ai_commentaries (group_id, session_id, played_on, kind, body) values ($1, $2, '2000-01-01', 'manual', '{}')`, [A.g, A.s]);
+  mark(await count(db, `select count(*) from ai_commentaries where group_id = $1 and played_on = current_date`, [A.g]) === 3, '対局日は端末の値でなく、トリガーがセッションから写す');
+  const lt2 = (await one(db, `insert into live_tables (id, group_id, started_by, status, seq, rev, started_at, updated_at) values (gen_random_uuid(), $1, $2, 'ended', 1, 1, now(), now()) returning id`, [A.g, A.second])).id;
+  const s2 = (await one(db, `insert into sessions (group_id, live_table_id, played_on, rule_version_id, created_by) values ($1, $2, current_date, $3, $4) returning id`, [A.g, lt2, A.rv, A.second])).id;
+  const h2 = (await one(db, `insert into hanchans (client_hanchan_id, session_id, idx, source, calc_version, ended_at) values (gen_random_uuid(), $1, 1, 'table', 1, now()) returning id`, [s2])).id;
+  await expectOk(db, '同じ対局日のもう1つの卓（別のセッション）の文は並べて残る（DEC-046 決定1）',
+    `insert into ai_commentaries (group_id, session_id, played_on, kind, hanchan_id, body) values ($1, $2, current_date, 'table', $3, '{}')`, [A.g, s2, h2]);
+  const s3 = (await one(db, `insert into sessions (group_id, played_on, rule_version_id, created_by) values ($1, current_date - 1, $2, $3) returning id`, [A.g, A.rv, A.owner])).id;
+  await expectFail(db, 'ほかの対局日の行が残っていると、別の日の文は足せない（1グループ1日）', 'ai_commentaries keep one day per group',
+    `insert into ai_commentaries (group_id, session_id, played_on, kind, body) values ($1, $2, current_date, 'manual', '{}')`, [A.g, s3]);
+  await db.query(`delete from ai_commentaries where group_id = $1`, [A.g]);
+  await expectOk(db, '前の日の行を先に消せば、別の日の文を足せる（RPC は同じトランザクションで消して足す）',
+    `insert into ai_commentaries (group_id, session_id, played_on, kind, body) values ($1, $2, current_date, 'manual', '{}')`, [A.g, s3]);
+  mark(await rows(B.g) === 2, 'ほかのグループの日には効かない（B は今日の分のまま）');
+  await expectFail(db, '卓の日の文は1半荘1行', 'ai_commentaries_one_per_hanchan',
+    `insert into ai_commentaries (group_id, session_id, played_on, kind, hanchan_id, body) values ($1, $2, current_date, 'table', $3, '{}')`, [B.g, B.s, B.h]);
+  await expectFail(db, '卓の日の文は半荘を指す', 'ai_commentaries_check',
+    `insert into ai_commentaries (group_id, session_id, played_on, kind, body) values ($1, $2, current_date, 'table', '{}')`, [B.g, B.s]);
+  await expectFail(db, 'ほかのグループのセッションは指せない', 'foreign key',
+    `insert into ai_commentaries (group_id, session_id, played_on, kind, body) values ($1, $2, current_date, 'manual', '{}')`, [B.g, A.s]);  // 同じ対局日の A のセッション（日のトリガーは通り、外部キーで止まる）
+  await expectFail(db, 'ほかのセッションの半荘は指せない', 'foreign key',
+    `insert into ai_commentaries (group_id, session_id, played_on, kind, hanchan_id, body) values ($1, $2, current_date, 'table', $3, '{}')`, [A.g, s3, A.h]);
+  await expectFail(db, '文を残したまま半荘を消すと外部キーで止まる（ゴミ箱の完全削除の順）', 'foreign key',
+    `delete from hanchans where id = $1`, [B.h]);
+  // 名前入りの文を消す（F6-6・DEC-003 決定5）
+  await db.query(`update group_players set color = '#111' where id = $1`, [B.pl[3]]);
+  mark(await rows(B.g) === 2, '色だけ変えても文は消えない');
+  await db.query(`update group_players set display_name = 'B-新' where id = $1`, [B.pl[3]]);
+  mark(await rows(B.g) === 0 && await rows(A.g) === 1, '枠の表示名を変えると、そのグループの文が全部消える（ほかのグループは残る）');
+  const put = () => db.query(`insert into ai_commentaries (group_id, session_id, played_on, kind, body) values ($1, $2, current_date, 'manual', '{}')`, [B.g, B.s]);
+  await put();
+  await db.query(`delete from group_memberships where group_id = $1 and user_id = $2`, [B.g, B.member]);
+  mark(await rows(B.g) === 0, '連携している人が抜けると（所属の削除の set null）文が消える');
+  await put();
+  await db.query(`select delete_account($1)`, [B.second]);
+  mark(await rows(B.g) === 0, '連携している人が退会すると文が消える');
+  // 実況の試みの invoked
+  await expectFail(db, '手入力の日の試みに auto は無い（押したときだけ）', 'ai_commentary_attempts_check2',
+    `insert into ai_commentary_attempts (group_id, used_on, kind, status, invoked) values ($1, current_date, 'manual', 'pending', 'auto')`, [A.g]);
+  await db.query(`update ai_commentary_attempts set status = 'failed' where hanchan_id = $1`, [A.h]);
+  await expectOk(db, '卓の日の試みは auto で取れる',
+    `insert into ai_commentary_attempts (group_id, used_on, kind, hanchan_id, status, invoked) values ($1, current_date, 'table', $2, 'pending', 'auto')`, [A.g, A.h]);
+  mark(await count(db, `select count(*) from ai_commentary_attempts where hanchan_id = $1`, [A.h]) === 2, '1半荘の試みは、状態を問わず行の数で数える（failed 1＋pending 1＝2行）');
+  // 押せる人: サークルプランのグループ（A。持ち主＝卓を開いた人・member＝席の人・second＝個人プランで顔ぶれ・newbie＝無料で枠なし）
+  mark(await cp(A.owner, A.h) && await cp(A.member, A.h), 'サークルのグループ: 持ち主と席の人は押せる（DEC-045 決定2）');
+  mark(!(await cp(A.second, A.h)) && !(await cp(A.newbie, A.h)), 'サークルのグループ: 席でない顔ぶれ（個人プランの人も）と枠の無い人は押せない');
+  mark(await cp(A.second, h2), 'サークルのグループでも、卓を開いた本人は押せる');
+  // 猶予
+  await db.query(`update group_plans set expires_at = now() - interval '1 hour', grace_until = now() + interval '3 days' where id = $1`, [A.plan]);
+  mark(!(await cp(A.second, A.h)), '支払いの猶予の間はサークルのグループのまま（席でない顔ぶれは押せない）');
+  await db.query(`update group_plans set grace_until = now() - interval '1 second' where id = $1`, [A.plan]);
+  mark(await cp(A.second, A.h) && await cp(A.member, A.h) && !(await cp(A.newbie, A.h)), '猶予の後（枠は結ばれたまま）は個人プランの卓の決まり: 顔ぶれは押せ、枠の無い人は押せない');
+  // 個人プランの卓（サークルプランの無いグループ。C を作る）
+  const C = await stage(db, 'C');
+  await db.query(`delete from group_plan_seats where plan_id = $1`, [C.plan]);
+  await db.query(`update group_plans set group_id = null, bound_at = null, unbound_reason = 'slot_taken' where id = $1`, [C.plan]);
+  const lt4 = (await one(db, `insert into live_tables (id, group_id, started_by, status, seq, rev, started_at, updated_at) values (gen_random_uuid(), $1, $2, 'ended', 1, 1, now(), now()) returning id`, [C.g, C.second])).id;
+  const s4 = (await one(db, `insert into sessions (group_id, live_table_id, played_on, rule_version_id, created_by) values ($1, $2, current_date, $3, $4) returning id`, [C.g, lt4, C.rv, C.second])).id;
+  for (const [i, n] of [[1, 0], [2, 1]]) await db.query(`insert into session_players (session_id, group_id, player_id, roster_no) values ($1,$2,$3,$4)`, [s4, C.g, C.pl[i], n]);
+  const h4 = (await one(db, `insert into hanchans (client_hanchan_id, session_id, idx, source, calc_version, ended_at) values (gen_random_uuid(), $1, 1, 'table', 1, now()) returning id`, [s4])).id;
+  mark(await cp(C.second, h4) && await cp(C.member, h4), '個人プランの卓: 卓を開いた人とその日の顔ぶれ（無料の人も）は押せる（DEC-045 決定1）');
+  mark(!(await cp(C.owner, h4)) && !(await cp(C.newbie, h4)), '個人プランの卓: 持ち主でも、その日に卓にいなければ押せない');
+  await db.query(`delete from group_memberships where group_id = $1 and user_id = $2`, [C.g, C.member]);
+  mark(!(await cp(C.member, h4)), 'グループを抜けた顔ぶれは押せない');
+  await db.query(`update groups set deleted_at = now() where id = $1`, [C.g]);
+  mark(!(await cp(C.second, h4)), '消されたグループでは卓を開いた人も押せない');
+}
 console.log(`\n${results.filter(Boolean).length}/${results.length} が期待どおり`);
 if (results.some(r => !r)) process.exit(1);
