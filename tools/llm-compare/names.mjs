@@ -1,6 +1,7 @@
 // DEC-049・DEC-053 の検証: 名前を ⟦⟧ で囲んで送り、返す文でも囲ませる指示に GPT-6 luna が従うか。
 // 囲みを枠の ID に直す → 機械のゲート（写しに無い囲み＝name_unknown・囲みの外に名前＝name_leak・閉じていない囲み＝malformed）を、
 // rev.3 12版目 §3b commentary の ③④ のとおりに当てて数える。略称（名前の一部）が囲みの外にあれば partial として数える（ゲートでは見つけられない分）。
+// DEC-055: name_leak だけで落ちたら写しでそのまま直して通す（pass・repaired）。--rescore で保存済みの結果を数え直せる。
 // 2回目（2026-10-21）: 囲みを付けない回への手当てを比べる。V0＝1回目の指示文・V1＝見直しの一文を足す・V2＝構造化出力（名前を別の要素で返させる）。
 // 鍵は環境変数 OPENAI_API_KEY からだけ読む。使い方: ./run-names.ps1（鍵を聞く）。回数は NAMES_RUNS（既定 5）・形は NAMES_VARIANTS（既定 V0,V1,V2）。
 // 結果は results/<日時>-names-results.md と .json（鍵は書かない）
@@ -119,7 +120,17 @@ function gate(text, nameMap) {
   }
   const tokens = (converted.match(/\{\{p:[^}]+\}\}/g) ?? []).length;
   const ok = unknown.length === 0 && leak.length === 0 && malformed <= 0;
-  return { ok, tokens, unknown, leak, malformed: Math.max(0, malformed), partial, converted };
+  // DEC-055: 落ちた理由が name_leak だけなら、写しの表示名を長い順にそのまま枠の ID に直して通す
+  let repaired = null;
+  if (!ok && unknown.length === 0 && malformed <= 0) {
+    const re = new RegExp(Object.keys(nameMap).sort((a, b) => b.length - a.length).join('|'), 'g');
+    repaired = converted.replace(re, (m) => `{{p:${nameMap[m]}}}`);
+  }
+  const pass = ok || repaired !== null;
+  // 直した後に残る略称（名前の2文字以上の一部。ゲートでも直しでも見つけられない分）
+  const finalOutside = (repaired ?? converted).replace(/\{\{p:[^}]+\}\}/g, '');
+  const residual = partial.filter((sub) => finalOutside.includes(sub));
+  return { ok, pass, repaired: repaired !== null, tokens, unknown, leak, malformed: Math.max(0, malformed), partial, residual, converted: repaired ?? converted };
 }
 function render(converted, idToName) {
   return converted.replace(/\{\{p:([^}]+)\}\}/g, (_, id) => idToName[id] ?? '?');
@@ -170,6 +181,33 @@ async function callOpenAI(model, system, text, players, json) {
   return { raw: out, text: joined, stop: j.status, usage: j.usage, shape };
 }
 
+// 保存済みの結果をゲートで数え直す: node names.mjs --rescore results/<ファイル>.json ...（API を呼ばない）
+if (process.argv.includes('--rescore')) {
+  const files = process.argv.slice(process.argv.indexOf('--rescore') + 1);
+  const maps = Object.fromEntries(Object.entries(NAME_SETS).map(([k, m]) => {
+    const players = renameDeep(DATA, m).players;
+    return [k, Object.fromEntries(players.map((p, i) => [p, `slot-${i + 1}`]))];
+  }));
+  const rows = [];
+  for (const f of files) {
+    const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+    for (const r of j.results) {
+      if (r.error) continue;
+      const v = r.variant ?? 'V0';
+      const g = gate(r.text, maps[r.set]);
+      const idToName = Object.fromEntries(Object.entries(maps[r.set]).map(([n, id]) => [id, n]));
+      const rendered = render(g.converted, idToName);
+      rows.push({ file: f, v, set: r.set, hanchan: r.hanchan, run: r.run, ok: g.ok, pass: g.pass, repaired: g.repaired, unknown: g.unknown.length, malformed: g.malformed, partial: g.residual, rendered });
+    }
+  }
+  const by = {};
+  for (const r of rows) { const k = `${r.file.split('/').pop()} ${r.v}`; by[k] ??= { n: 0, ok: 0, pass: 0, repaired: 0, residual: 0 }; by[k].n++; if (r.partial.length) by[k].residual++; if (r.ok) by[k].ok++; if (r.pass) by[k].pass++; if (r.repaired) by[k].repaired++; }
+  console.log(JSON.stringify(by, null, 1));
+  for (const r of rows.filter((x) => x.repaired)) console.log(`直した: ${r.v} ${r.set} ${r.hanchan} #${r.run} partial ${JSON.stringify(r.partial)}
+  ${r.rendered.slice(0, 160)}`);
+  for (const r of rows.filter((x) => !x.pass)) console.log(`通らない: ${r.v} ${r.set} ${r.hanchan} #${r.run} unknown ${r.unknown} malformed ${r.malformed}`);
+  process.exit(0);
+}
 // 鍵なしの確かめ: node names.mjs --dry（送る文の1つ・ゲートの例・V2 の組み直しを出すだけ。API を呼ばない）
 if (process.argv.includes('--dry')) {
   const data = renameDeep(DATA, NAME_SETS.B);
@@ -177,7 +215,7 @@ if (process.argv.includes('--dry')) {
   console.log(bracketNames(userText(data.hanchans[0], data.players), data.players));
   for (const t of ['⟦リンカ⟧が⟦リン⟧から和了', '⟦山田太郎さん⟧がトップ', '山田さんがトップ', 'リンが⟦東山⟧から', '⟦リンカ が', '東場で⟦東山⟧が先制']) {
     const g = gate(t, nameMap);
-    console.log(JSON.stringify({ t, ok: g.ok, unknown: g.unknown, leak: g.leak, malformed: g.malformed, partial: g.partial }));
+    console.log(JSON.stringify({ t, ok: g.ok, pass: g.pass, repaired: g.repaired, unknown: g.unknown, leak: g.leak, malformed: g.malformed, partial: g.partial, converted: g.converted }));
   }
   const seg = JSON.stringify({ segments: [{ kind: 'name', name: 'リンカ' }, { kind: 'text', text: 'が親で四暗刻。' }, { kind: 'text', text: 'リンは4位' }] });
   console.log(joinSegments(seg), JSON.stringify(gate(joinSegments(seg), nameMap).leak));
@@ -204,7 +242,7 @@ for (const v of USE) {
           const r = await callOpenAI(MODEL.id, variant.system, input, players, variant.json);
           const g = gate(r.text, nameMap);
           results.push({ variant: v, set: setName, hanchan: h.id, run, ms: Date.now() - t0, chars: [...render(g.converted, idToName)].length, raw: r.raw, text: r.text, gate: { ...g, rendered: render(g.converted, idToName) }, stop: r.stop, usage: r.usage });
-          console.log(`${v} ${setName} ${h.id} #${run}: ${g.ok ? '通った' : '落ちた'} 囲み${g.tokens} unknown${g.unknown.length} leak${g.leak.length} partial${g.partial.length}`);
+          console.log(`${v} ${setName} ${h.id} #${run}: ${g.ok ? '通った' : g.pass ? '直して通した' : '落ちた'} 囲み${g.tokens} unknown${g.unknown.length} leak${g.leak.length} partial${g.partial.length}`);
         } catch (e) {
           results.push({ variant: v, set: setName, hanchan: h.id, run, error: String(e.message ?? e), raw: e.raw ?? null, shape: e.shape ?? null, usage: e.usage ?? null });
           console.log(`${v} ${setName} ${h.id} #${run}: エラー ${e.message ?? e}`);

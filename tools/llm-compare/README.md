@@ -23,3 +23,5 @@ node compare.mjs
 `./run-names.ps1`（OpenAI の鍵だけを聞く）→ `node names.mjs`。名前を `⟦⟧` で囲んで送り、返す文の囲みを rev.3 12版目のゲートで調べる。鍵なしで送る文とゲートの例だけ見るなら `node names.mjs --dry`。結果は `results/<日時>-names-results.md`・`.json`
 
 2回目（2026-10-21）から、3つの形（V0 今の指示文・V1 見直しの一文・V2 構造化出力）を比べる。形は `$env:NAMES_VARIANTS = 'V2'` などで絞れる。回数は `NAMES_RUNS`（既定 5）
+
+保存済みの結果を、今のゲート（DEC-055 の直しを含む）で数え直すなら `node names.mjs --rescore results/<日時>-names-results.json …`（API を呼ばない）
