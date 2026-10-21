@@ -24,6 +24,7 @@
 //   ai_commentary_attempts.invoked を足した。舞台と物理削除・ゴミ箱の完全削除の順に ai_commentaries を足し、末尾の「25」で試す。
 //   判定の補助 private.can_press_table_commentary（v10Functions）は本文 §3b の5つ目のとおりに書いたもので、RPC そのものではない
 //   10版目のレビュー（C10・F10）: トリガー関数を security definer・search_path 空・public. 付きにした（既存のトリガー3つも）。
+// 13版目（DEC-059・060）: 表示名の CHECK を外し、試みに写しの決まり・直した数・止められた数を足した。「25」「25b」を直した
 // 12版目（DEC-052〜054）: 30日残す形にし、commentary_target_ok・commentary_prune を commentary_day_ok に置き換えた。表示名は2文字以上・囲みの記号なし。
 //   卓の日に手入力で足した半荘の実況は kind='manual' で半荘を指す。取っておく間は時刻（14日）で決める。
 // 11版目（DEC-048〜051）: 表示名をグループで一意に。1グループ1日のトリガー・名前を消すトリガー・世代番号を外し、判定の補助 commentary_target_ok・commentary_prune を足した。
@@ -200,6 +201,9 @@ async function fresh({ withReleaseTrigger = true, naiveRuleTrigger = false } = {
     begin
       update public.player_claims c set claimant_user_id = null
         from public.group_players p where c.player_id = p.id and p.group_id = old.group_id and c.claimant_user_id = old.user_id;
+      -- 2026-10-21（DEC-061 決定3・レビュー FT5-5）: その人が開いた進行中の卓は終える。退会の cascade では started_by が先に NULL になりうるので、NULL の卓も終える（誰も続きを書けない）
+      update public.live_tables set status = 'ended', updated_at = now()
+        where group_id = old.group_id and status = 'live' and (started_by = old.user_id or started_by is null);
       return old;
     end $f$;
     create trigger membership_gone after delete on group_memberships for each row execute function membership_gone();`);
@@ -248,6 +252,11 @@ async function fresh({ withReleaseTrigger = true, naiveRuleTrigger = false } = {
       insert into live_tables (id, group_id, started_by, status, opened_paid, seq, rev, started_at, updated_at)
         values (lt, g, auth.uid(), 'live', true, 1, 1, now(), now());
     end $f$;
+    -- 2026-10-21（レビュー FT5-1）: 終えた卓へ後から届いた半荘を役割で受けるか（REV-PLAN-054）。status は見ない（put_live_table だけが ended で拒む）。清算との時刻は late_arrival_ok
+    create function table_late_save_ok(lt uuid) returns bool language sql stable as $f$
+      select exists (select 1 from live_tables t where t.id = lt and t.started_by = auth.uid() and t.opened_paid
+                     and private.is_member(t.group_id))
+    $f$;
     create function table_continue_ok(lt uuid) returns bool language sql stable as $f$
       select exists (select 1 from live_tables t where t.id = lt and t.started_by = auth.uid() and t.status = 'live'
                      and private.is_member(t.group_id)
@@ -816,9 +825,29 @@ console.log('— 22: 進行中の卓がある日の自動清算（DEC-058）—'
     '翌朝に通信断のまま打った半荘（清算より前）は後から届いても受ける');
   mark((await one(db, `select private.late_arrival_ok($1, '2026-10-21T23:00:00+09:00', '2026-10-22T08:00:00+09:00') as v`, [A.s])).v === false,
     '48時間の清算より後に打った半荘は受けない');
+  mark((await one(db, `select private.auto_close_one($1, '2026-10-21T23:00:00+09:00') as v`, [A.s])).v === false &&
+    await count(db, `select count(*) from session_events where session_id = $1 and kind = 'auto-closed'`, [A.s]) === 1, '48時間の仕事の2回目は何もしない（FT5-16 (a)）');
+  // FT5-1: 自動清算で卓が ended になった後も、開いた本人の後着の半荘は役割の判定を通る（REV-PLAN-054）。ほかの人は通らない
+  await db.query(`update live_tables set opened_paid = true where id = $1`, [A.lt]);
+  await as(db, A.owner);
+  mark((await one(db, `select table_late_save_ok($1) as v`, [A.lt])).v === true && (await one(db, `select table_continue_ok($1) as v`, [A.lt])).v === false,
+    '卓が ended の後: 開いた本人の後着の半荘は受け（table_late_save_ok）、盤面の続きは受けない（table_continue_ok）');
+  await as(db, A.member);
+  mark((await one(db, `select table_late_save_ok($1) as v`, [A.lt])).v === false, '開いた本人でない人の半荘は、卓が終わった後も受けない');
+  await as(db, null);
+  // FT5-16 (d)・CT5-6: 清算を解いた日は、卓が ended なら6時間で再び清算する
+  await db.query(`update sessions set closed_at = null, closed_kind = null, reopened_at = '2026-10-22T08:00:00+09:00', last_saved_at = '2026-10-22T08:00:00+09:00' where id = $1`, [A.s]);
+  mark((await one(db, `select private.auto_close_due($1, '2026-10-22T14:00:00+09:00'::timestamptz) as v`, [A.s])).v === true, '清算を解いた日（卓は ended）は解いた時から6時間で再び清算する');
   const B = await stage(db, 'B');
   await db.query(`update sessions set played_on = '2026-10-19', last_saved_at = '2026-10-19T22:00:00+09:00' where id = $1`, [B.s]);
   mark((await one(db, `select private.auto_close_due($1, '2026-10-20T06:00:00+09:00'::timestamptz) as v`, [B.s])).v === true, '卓を終えた日（ended）は今までどおり6時間で清算する');
+  // FT5-5・DEC-061 決定3: 卓を開いた人がグループを抜けたら、その人の進行中の卓は終わり、日は6時間で清算される
+  await db.query(`update live_tables set status = 'live' where id = $1`, [B.lt]);
+  mark((await one(db, `select private.auto_close_due($1, '2026-10-20T06:00:00+09:00'::timestamptz) as v`, [B.s])).v === false, '（前提）卓が進行中なら6時間では清算しない');
+  const opener = (await one(db, `select started_by from live_tables where id = $1`, [B.lt])).started_by;
+  await db.query(`delete from group_memberships where group_id = $1 and user_id = $2`, [B.g, opener]);
+  mark((await one(db, `select status from live_tables where id = $1`, [B.lt])).status === 'ended', '開いた人が抜けたら、その人の進行中の卓は ended になる');
+  mark((await one(db, `select private.auto_close_due($1, '2026-10-20T06:00:00+09:00'::timestamptz) as v`, [B.s])).v === true, '抜けた人の卓の日は6時間で清算する');
 }
 
 console.log('— 22: 清算の後に届いた半荘（DEC-030）—');
@@ -1099,6 +1128,21 @@ console.log('— 25: 10〜11版目の実況（前回の日の分・清算して�
     `insert into ai_commentaries (group_id, session_id, played_on, kind, hanchan_id, body) values ($1, $2, current_date, 'manual', $3, '{}')`, [A.g, s2, hm]);
   await expectOk(db, 'その試みも kind=manual で半荘を指せる',
     `insert into ai_commentary_attempts (group_id, used_on, kind, hanchan_id, status, finished_at) values ($1, current_date, 'manual', $2, 'done', now())`, [A.g, hm]);
+  // 13版目（DEC-060 決定2・F12-7・F12-11）
+  await expectFail(db, '卓の日に手入力で足した半荘も1半荘1回（done の後に2本目の枠は取れない）', 'ai_commentary_attempts_one_per_hanchan',
+    `insert into ai_commentary_attempts (group_id, used_on, kind, hanchan_id, status) values ($1, current_date, 'manual', $2, 'pending')`, [A.g, hm]);
+  const hx2 = (await one(db, `insert into hanchans (client_hanchan_id, session_id, idx, source, calc_version, ended_at) values (gen_random_uuid(), $1, 3, 'manual', 1, now()) returning id`, [s2])).id;
+  await expectOk(db, '[DB では防がない] kind=table で source=manual の半荘を指せる（RPC が断る）',
+    `insert into ai_commentaries (group_id, session_id, played_on, kind, hanchan_id, body) values ($1, $2, current_date, 'table', $3, '{}')`, [A.g, s2, hx2]);
+  // 13版目（DEC-059・CT5-1・FT5-2）: 写しは生成の間だけ・直した数と止められた数
+  await expectOk(db, 'pending の試みは写し（記号 → 枠の ID）を持てる',
+    `insert into ai_commentary_attempts (group_id, used_on, kind, status, name_map) values ($1, current_date, 'manual', 'pending', '{"P1":"x"}')`, [A.g]);
+  await expectFail(db, 'done・failed の試みに写しを残すと CHECK で止まる', 'ai_commentary_attempts_check3',
+    `insert into ai_commentary_attempts (group_id, used_on, kind, status, finished_at, name_map) values ($1, current_date, 'manual', 'failed', now(), '{"P1":"x"}')`, [A.g]);
+  await expectFail(db, '直した数は負にならない', 'ai_commentary_attempts_repaired_count_check',
+    `insert into ai_commentary_attempts (group_id, used_on, kind, status, finished_at, repaired_count) values ($1, current_date, 'manual', 'done', now(), -1)`, [A.g]);
+  await expectOk(db, '止められた数（invalid_prompt）を持てる・入力は持たない',
+    `insert into ai_commentary_attempts (group_id, used_on, kind, status, finished_at, refused_count) values ($1, current_date, 'manual', 'failed', now(), 2)`, [A.g]);
   mark(await rows(B.g) === 2, 'ほかのグループの文には効かない');
   // 表の守り
   await expectFail(db, '卓の日の文は1半荘1行', 'ai_commentaries_one_per_hanchan',
@@ -1177,9 +1221,9 @@ console.log('— 25b: 10版目のレビュー（search_path の空の RPC の中
   await expectFail(db, 'ほかの枠と同じ表示名へは変えられない', 'group_players_group_id_display_name_key',
     `update group_players set display_name = 'A-P0' where id = $1`, [A.pl[2]]);
   const G2 = (await one(db, `insert into groups (name) values ('G2') returning id`)).id;
-  await expectFail(db, '1文字の表示名は作れない（DEC-053 決定2）', 'group_players_name_ok',
+  await expectOk(db, '1文字の表示名も作れる（13版目・DEC-059 で DEC-053 決定2 を外した）',
     `insert into group_players (group_id, display_name, color) values ($1, '南', '#000')`, [A.g]);
-  await expectFail(db, '囲みの記号を含む表示名は作れない（DEC-053 決定3）', 'group_players_name_ok',
+  await expectOk(db, '囲みの記号を含む表示名も作れる（DEC-059 で DEC-053 決定3 を外した。LLM へは記号で送る）',
     `insert into group_players (group_id, display_name, color) values ($1, '⟦太郎⟧', '#000')`, [A.g]);
   await expectOk(db, '前後の空白・全角半角が違えば別の名前として通る（DEC-051 の今の読み。空白は RPC が落とす）', `insert into group_players (group_id, display_name, color) values ($1, 'Ａ-P0', '#000')`, [A.g]);
   await db.exec(`create function t_sp_rebind(pid uuid) returns void language plpgsql security definer set search_path = '' as $f$ begin update public.group_plans set expires_at = expires_at + interval '1 day' where id = pid; end $f$;`);
