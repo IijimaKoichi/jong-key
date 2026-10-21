@@ -171,3 +171,10 @@
 - 本人の答え → **DEC-055**: ゲートで落ちた理由が「囲みの外に名前」だけなら、写し（`name_map`）の表示名を長い順にそのまま枠の ID に直して通す。`name_unknown`・`malformed` は今までどおり落とす。rev.3 §3b `commentary` ④・§4 (8) を直した
 - `names.mjs` のゲートに直しを足し、`--rescore` で保存済みの返事を数え直した: **117本全部が通った**（直したのは9本・略称の残り0）[VERIFIED。API は呼んでいない]
 - 本人の次の関心: 同じ試しを Claude Haiku 5.5 で回すと変わるか（未着手。Anthropic の鍵が要る）
+
+### 追記13（同日・Claude Haiku 5.5 での名前の囲み）
+
+- 本人の了承（費用）で `names.mjs` に Claude Haiku 5.5 を足し（`NAMES_MODEL=haiku`・`run-names-haiku.ps1`）、同じ条件（今の指示文・30本）で回した。結果 `tools/llm-compare/results/2026-10-21-2126-names-haiku-まとめ.md`
+- 直さずに通ったのは 28/30（GPT 29/30）、DEC-055 の直しを入れて 30/30。事実の取り違えは Haiku 3本・GPT 0本（GPT の同じ条件の30本も読んだ）。Haiku は入力が2割多く出力が2〜5倍・時間も長い [VERIFIED]
+- 読み: 囲みの仕組みはどちらでも使える。DEC-022（GPT-6 luna・Haiku は控え）のまま。DEC-049・DEC-022 に追記した
+- 次の一手（残り）: rev.3 12版目の相互レビュー（Codex は本人の了承の後）・TBD-001（質問票）・TBD-002・TBD-005・TBD-018 の (2)(3)（iOS 版のとき）

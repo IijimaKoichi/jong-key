@@ -4,11 +4,17 @@
 // DEC-055: name_leak だけで落ちたら写しでそのまま直して通す（pass・repaired）。--rescore で保存済みの結果を数え直せる。
 // 2回目（2026-10-21）: 囲みを付けない回への手当てを比べる。V0＝1回目の指示文・V1＝見直しの一文を足す・V2＝構造化出力（名前を別の要素で返させる）。
 // 鍵は環境変数 OPENAI_API_KEY からだけ読む。使い方: ./run-names.ps1（鍵を聞く）。回数は NAMES_RUNS（既定 5）・形は NAMES_VARIANTS（既定 V0,V1,V2）。
-// 結果は results/<日時>-names-results.md と .json（鍵は書かない）
+// 結果は results/<日時>-names-<gpt|haiku>-results.md と .json（鍵は書かない。2026-10-21 20:32〜21:00 の分はモデル名なしのファイル名）
 import fs from 'node:fs';
 
 const RUNS = Number(process.env.NAMES_RUNS ?? 5);
-const MODEL = { name: 'GPT-6 luna', id: 'gpt-6-luna' };
+// モデルは NAMES_MODEL で選ぶ（gpt＝GPT-6 luna〔既定〕・haiku＝Claude Haiku 5.5。compare.mjs と同じ呼び方）
+const MODELS = {
+  gpt: { name: 'GPT-6 luna', id: 'gpt-6-luna', key: 'OPENAI_API_KEY', tag: 'gpt' },
+  haiku: { name: 'Claude Haiku 5.5', id: 'claude-haiku-5-5', key: 'ANTHROPIC_API_KEY', tag: 'haiku' },
+};
+const MODEL = MODELS[process.env.NAMES_MODEL ?? 'gpt'];
+if (!MODEL) throw new Error(`NAMES_MODEL は ${Object.keys(MODELS).join('・')} のどれか`);
 const OPEN = '⟦';
 const CLOSE = '⟧';
 const BASE = fs.readFileSync('./prompt.md', 'utf8');
@@ -162,6 +168,16 @@ function joinSegments(raw) {
   return j.segments.map((s) => (s.kind === 'name' ? `${OPEN}${s.name}${CLOSE}` : s.text)).join('');
 }
 
+// Claude（compare.mjs の callClaude と同じ。構造化出力の V2 はこのスクリプトでは試さない）
+async function callClaude(model, system, text, players, json) {
+  if (json) throw new Error('Claude では V2（構造化出力）を試さない');
+  const { default: Anthropic } = await import('@anthropic-ai/sdk');
+  const client = new Anthropic();
+  const res = await client.messages.create({ model, max_tokens: 16000, output_config: { effort: 'low' }, system, messages: [{ role: 'user', content: text }] });
+  const out = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+  return { raw: out, text: out, stop: res.stop_reason, usage: res.usage };
+}
+
 async function callOpenAI(model, system, text, players, json) {
   const body = { model, instructions: system, input: text, reasoning: { effort: 'low' }, store: false };
   if (json) body.text = { format: { type: 'json_schema', name: 'commentary', schema: segmentSchema(players), strict: true } };
@@ -223,7 +239,8 @@ if (process.argv.includes('--dry')) {
   for (const v of USE) console.log(v, VARIANTS[v].label, VARIANTS[v].system.split('\n').filter((l) => l.includes(OPEN)).join(' / ').slice(0, 120));
   process.exit(0);
 }
-if (!process.env.OPENAI_API_KEY) { console.log('OPENAI_API_KEY が無いので回さない'); process.exit(1); }
+if (!process.env[MODEL.key]) { console.log(`${MODEL.key} が無いので回さない`); process.exit(1); }
+const call = MODEL.tag === 'haiku' ? callClaude : callOpenAI;
 const results = [];
 const inputs = {};
 for (const v of USE) {
@@ -239,7 +256,7 @@ for (const v of USE) {
       for (let run = 1; run <= RUNS; run++) {
         const t0 = Date.now();
         try {
-          const r = await callOpenAI(MODEL.id, variant.system, input, players, variant.json);
+          const r = await call(MODEL.id, variant.system, input, players, variant.json);
           const g = gate(r.text, nameMap);
           results.push({ variant: v, set: setName, hanchan: h.id, run, ms: Date.now() - t0, chars: [...render(g.converted, idToName)].length, raw: r.raw, text: r.text, gate: { ...g, rendered: render(g.converted, idToName) }, stop: r.stop, usage: r.usage });
           console.log(`${v} ${setName} ${h.id} #${run}: ${g.ok ? '通った' : g.pass ? '直して通した' : '落ちた'} 囲み${g.tokens} unknown${g.unknown.length} leak${g.leak.length} partial${g.partial.length}`);
@@ -254,7 +271,7 @@ for (const v of USE) {
 
 const now = new Date();
 const stamp = `${now.toLocaleDateString('sv-SE')}-${now.toTimeString().slice(0, 5).replace(':', '')}`;
-fs.writeFileSync(`./results/${stamp}-names-results.json`, JSON.stringify({ variants: Object.fromEntries(USE.map((v) => [v, VARIANTS[v]])), inputs, results }, null, 2));
+fs.writeFileSync(`./results/${stamp}-names-${MODEL.tag}-results.json`, JSON.stringify({ model: MODEL.name, variants: Object.fromEntries(USE.map((v) => [v, VARIANTS[v]])), inputs, results }, null, 2));
 const md = [`# 名前の囲みの試し（${stamp}・${MODEL.name}・各 ${RUNS} 回）`, ''];
 for (const v of USE) {
   const rs = results.filter((r) => r.variant === v);
@@ -276,5 +293,5 @@ for (const v of USE) {
 }
 md.push('## 送った記録', '');
 for (const [key, input] of Object.entries(inputs)) md.push(`### ${key}`, '', '```', input, '```', '');
-fs.writeFileSync(`./results/${stamp}-names-results.md`, md.join('\n'));
-console.log(`書いた: results/${stamp}-names-results.md`);
+fs.writeFileSync(`./results/${stamp}-names-${MODEL.tag}-results.md`, md.join('\n'));
+console.log(`書いた: results/${stamp}-names-${MODEL.tag}-results.md`);

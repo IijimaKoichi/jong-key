@@ -25,3 +25,5 @@ node compare.mjs
 2回目（2026-10-21）から、3つの形（V0 今の指示文・V1 見直しの一文・V2 構造化出力）を比べる。形は `$env:NAMES_VARIANTS = 'V2'` などで絞れる。回数は `NAMES_RUNS`（既定 5）
 
 保存済みの結果を、今のゲート（DEC-055 の直しを含む）で数え直すなら `node names.mjs --rescore results/<日時>-names-results.json …`（API を呼ばない）
+
+Claude Haiku 5.5 で回すなら `./run-names-haiku.ps1`（Anthropic の鍵だけを聞く。`NAMES_MODEL=haiku`・今の指示文 V0）。結果のファイル名にモデル（`gpt`・`haiku`）が入る
