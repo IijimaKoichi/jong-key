@@ -22,6 +22,8 @@
 // 10版目（DEC-044〜046）: groups.last_ai_commentary を ai_commentaries（前回の日の分・1グループ1日のトリガー・名前が変わったら消すトリガー）に置き換え、
 //   ai_commentary_attempts.invoked を足した。舞台と物理削除・ゴミ箱の完全削除の順に ai_commentaries を足し、末尾の「25」で試す。
 //   判定の補助 private.can_press_table_commentary（v10Functions）は本文 §3b の5つ目のとおりに書いたもので、RPC そのものではない
+//   10版目のレビュー（C10・F10）: トリガー関数を security definer・search_path 空・public. 付きにし、groups.ai_commentary_epoch を足した。
+//   「25b」で、本文の RPC と同じ search_path の空の関数（t_sp_*。検証の補助）の中から文を足す・表示名を変える・所属を消すのを試す
 import { readFileSync } from 'node:fs';
 const [pgliteUrl, draftPath] = process.argv.slice(2);
 const { PGlite } = await import(pgliteUrl);
@@ -142,7 +144,7 @@ async function fresh({ withReleaseTrigger = true, naiveRuleTrigger = false } = {
   // 検証の補助（9版目）: 買った人の課金用の ID を作って返す（本文の関数ではない）
   await db.exec(`create function t_rc(u uuid) returns text language sql as $f$ insert into billing_customers (rc_app_user_id, user_id) values ('rc-' || u::text, u) on conflict (rc_app_user_id) do update set user_id = excluded.user_id returning rc_app_user_id $f$;`);
   if (withReleaseTrigger) await db.exec(`
-    create function players_release() returns trigger language plpgsql as $f$
+    create function players_release() returns trigger language plpgsql security definer set search_path = '' as $f$
     begin
       if new.linked_user_id is null and old.linked_user_id is not null then
         new.link_state := 'released'; new.linked_at := null;
@@ -155,7 +157,7 @@ async function fresh({ withReleaseTrigger = true, naiveRuleTrigger = false } = {
     begin raise exception 'rule_versions are immutable'; end $f$;
     create trigger rv_frozen before update or delete on rule_versions for each row execute function rv_frozen();`);
   else await db.exec(`
-    create function rv_frozen() returns trigger language plpgsql as $f$
+    create function rv_frozen() returns trigger language plpgsql security definer set search_path = '' as $f$
     begin
       if tg_op = 'UPDATE' then
         if new.schema_version is distinct from old.schema_version or new.snapshot is distinct from old.snapshot
@@ -164,7 +166,7 @@ async function fresh({ withReleaseTrigger = true, naiveRuleTrigger = false } = {
         end if;
         return new;
       end if;
-      if old.group_id is not null and exists (select 1 from groups g where g.id = old.group_id and g.deleted_at is not null) then
+      if old.group_id is not null and exists (select 1 from public.groups g where g.id = old.group_id and g.deleted_at is not null) then
         return old;
       end if;
       raise exception 'rule_versions cannot be deleted';
@@ -175,10 +177,11 @@ async function fresh({ withReleaseTrigger = true, naiveRuleTrigger = false } = {
   await db.exec(v10Functions);
   // 本文 §1: 所属が消えたときの後始末（ロックの要らない分だけ。claim の申請者を NULL）
   await db.exec(`
-    create function membership_gone() returns trigger language plpgsql as $f$
+    -- 10版目のレビュー（F10-1）: トリガー関数は security definer・search_path 空・public. 付き（search_path の空の RPC の中から起きても表が見つかるように）
+    create function membership_gone() returns trigger language plpgsql security definer set search_path = '' as $f$
     begin
-      update player_claims c set claimant_user_id = null
-        from group_players p where c.player_id = p.id and p.group_id = old.group_id and c.claimant_user_id = old.user_id;
+      update public.player_claims c set claimant_user_id = null
+        from public.group_players p where c.player_id = p.id and p.group_id = old.group_id and c.claimant_user_id = old.user_id;
       return old;
     end $f$;
     create trigger membership_gone after delete on group_memberships for each row execute function membership_gone();`);
@@ -1092,6 +1095,40 @@ console.log('— 25: 10版目の実況（前回の日の分・名前が変わっ
   mark(!(await cp(C.member, h4)), 'グループを抜けた顔ぶれは押せない');
   await db.query(`update groups set deleted_at = now() where id = $1`, [C.g]);
   mark(!(await cp(C.second, h4)), '消されたグループでは卓を開いた人も押せない');
+}
+console.log('— 25b: 10版目のレビュー（search_path の空の RPC の中のトリガー・epoch・消さない操作。C10-1・C10-2・F10-1・F10-12・F10-15）—');
+{
+  const db = await fresh();
+  const A = await stage(db, 'A');
+  const rows = async g => count(db, `select count(*) from ai_commentaries where group_id = $1`, [g]);
+  const epoch = async g => (await one(db, `select ai_commentary_epoch as v from groups where id = $1`, [g])).v;
+  // 本文 §3b の RPC と同じ set search_path = '' を持つ関数（検証の補助。RPC そのものではない）
+  await db.exec(`
+    create function t_sp_rename(pid uuid, nm text) returns void language plpgsql security definer set search_path = '' as $f$ begin update public.group_players set display_name = nm where id = pid; end $f$;
+    create function t_sp_leave(g uuid, u uuid) returns void language plpgsql security definer set search_path = '' as $f$ begin delete from public.group_memberships where group_id = g and user_id = u; end $f$;
+    create function t_sp_put(g uuid, s uuid) returns void language plpgsql security definer set search_path = '' as $f$ begin insert into public.ai_commentaries (group_id, session_id, played_on, kind, body) values (g, s, current_date, 'manual', '{}'); end $f$;`);
+  await expectOk(db, 'search_path が空の関数の中から文を足せる（1グループ1日のトリガーが通る）', `select t_sp_put($1, $2)`, [A.g, A.s]);
+  mark(await rows(A.g) === 3, '足した文が入った');
+  const e0 = await epoch(A.g);
+  await expectOk(db, 'search_path が空の関数の中から枠の表示名を変えられる（名前のトリガーが通る）', `select t_sp_rename($1, 'A-新')`, [A.pl[3]]);
+  mark(await rows(A.g) === 0 && await epoch(A.g) === e0 + 1, '表示名の変更で文が消え、epoch が1増える（C10-2）');
+  await db.query(`select t_sp_put($1, $2)`, [A.g, A.s]);
+  await expectOk(db, 'search_path が空の関数の中から、連携している人の所属を消せる（set null が名前のトリガーを起こす）', `select t_sp_leave($1, $2)`, [A.g, A.member]);
+  mark(await rows(A.g) === 0 && await epoch(A.g) === e0 + 2, '連携が外れて文が消え、epoch がもう1増える');
+  // 消さない操作（F10-12・F10-15 の 5）
+  await db.query(`select t_sp_put($1, $2)`, [A.g, A.s]);
+  await db.query(`update group_players set display_name = display_name where id = $1`, [A.pl[0]]);
+  await db.query(`update group_players set archived_at = now() where id = $1`, [A.pl[1]]);
+  const fresh1 = await user(db);
+  await db.query(`insert into group_memberships (group_id, user_id) values ($1, $2)`, [A.g, fresh1]);
+  await db.query(`update group_players set link_state = 'linked', linked_user_id = $1, linked_at = now() where id = $2`, [fresh1, A.pl[3]]);
+  mark(await rows(A.g) === 1 && await epoch(A.g) === e0 + 2, '同じ表示名を書く・アーカイブ・つなぐ（NULL → 値）では消えず、epoch も変わらない');
+  // 同じ対局日に手入力の日と卓の日の文が並ぶ（F10-15 の 7）
+  await db.query(`insert into ai_commentaries (group_id, session_id, played_on, kind, hanchan_id, body) values ($1, $2, current_date, 'table', $3, '{}')`, [A.g, A.s, A.h]);
+  const sm = (await one(db, `insert into sessions (group_id, played_on, rule_version_id, created_by) values ($1, current_date, $2, $3) returning id`, [A.g, A.rv, A.owner])).id;
+  await expectOk(db, '同じ対局日の手入力のセッションの文も並べて残る（kind が混ざる）',
+    `insert into ai_commentaries (group_id, session_id, played_on, kind, body) values ($1, $2, current_date, 'manual', '{}')`, [A.g, sm]);
+  mark(await count(db, `select count(distinct kind) from ai_commentaries where group_id = $1`, [A.g]) === 2, '手入力と卓の文が同じ日に並ぶ');
 }
 console.log(`\n${results.filter(Boolean).length}/${results.length} が期待どおり`);
 if (results.some(r => !r)) process.exit(1);
