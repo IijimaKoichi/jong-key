@@ -1221,6 +1221,7 @@ console.log('— 25b: 10版目のレビュー（search_path の空の RPC の中
   await expectFail(db, 'ほかの枠と同じ表示名へは変えられない', 'group_players_group_id_display_name_key',
     `update group_players set display_name = 'A-P0' where id = $1`, [A.pl[2]]);
   const G2 = (await one(db, `insert into groups (name) values ('G2') returning id`)).id;
+  mark((await one(db, `select ai_commentary_enabled as v from groups where id = $1`, [G2])).v === true, '新しいグループは AI 実況を既定で使う（13版目・DEC-062）');
   await expectOk(db, '1文字の表示名も作れる（13版目・DEC-059 で DEC-053 決定2 を外した）',
     `insert into group_players (group_id, display_name, color) values ($1, '南', '#000')`, [A.g]);
   await expectOk(db, '囲みの記号を含む表示名も作れる（DEC-059 で DEC-053 決定3 を外した。LLM へは記号で送る）',
