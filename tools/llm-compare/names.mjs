@@ -149,8 +149,10 @@ function replaceLiteral(s, names, nameMap) {
 }
 function gate(text, nameMap) {
   const has = (n) => Object.hasOwn(nameMap, n);
+  const codeMode = Object.keys(nameMap).every((k) => /^P[0-9]+$/.test(k));
   const ids = new Set(Object.values(nameMap));
-  const rawRef = REF.test(text); REF.lastIndex = 0;
+  // 閉じていない参照（{{p: だけ）も直書きとして落とす（C13-2）
+  const rawRef = text.includes('{{p:');
   const unknown = [];
   const converted = text.replace(new RegExp(`${OPEN}([^${OPEN}${CLOSE}]*)${CLOSE}`, 'g'), (all, inner) => {
     const n0 = inner.trim();
@@ -187,7 +189,8 @@ function gate(text, nameMap) {
     // 参照の外の文だけを直す
     repaired = splitRefs(converted).map((x) => {
       if (x.ref) return x.s;
-      const r = replaceLiteral(x.s, names, nameMap);
+      // 記号の写し（P1〜）なら、記号全体を取り出して揃えてから完全一致で引く（部分で置き換えない＝C13-1・ALT-03）。表示名の写し（比べの V0〜V2・V4）だけ文字どおりの置き換えを使う
+      const r = codeMode ? { s: x.s, count: 0 } : replaceLiteral(x.s, names, nameMap);
       repairedCount += r.count;
       // 表記ゆれの記号を揃えて、写しにあれば直す（無ければそのまま残し、下の確かめで落とす）
       return r.s.split(/(\{\{p:[^}]*\}\})/).map((piece) => piece.startsWith('{{p:') ? piece : piece.replace(SYM, (m) => {
@@ -306,9 +309,16 @@ if (process.argv.includes('--dry')) {
   }
   // 13版目の穴の例（C12-1〜3・F12-4・F12-10）。ID は本番と同じ UUID の形
   const uuidMap = { ab: '3fab12cd-0000-4000-8000-000000000001', 'A+': '3fab12cd-0000-4000-8000-000000000002', P1: '3fab12cd-0000-4000-8000-000000000003' };
-  for (const t of ['⟦ab⟧が先行し、abが勝利', 'A+が勝利', '{{p:山田太郎}}がトップ', '⟦constructor⟧が和了', 'P1が⟦P1⟧から', 'Ｐ１がトップ', 'p1が⟦ｐ１⟧から和了', 'P9がトップ']) {
+  for (const t of ['⟦ab⟧が先行し、abが勝利', 'A+が勝利', '{{p:山田太郎}}がトップ', '⟦constructor⟧が和了', 'P1が⟦P1⟧から', 'Ｐ１がトップ', 'p1が⟦ｐ１⟧から和了', 'P9がトップ', '好調だった{{p:unknown']) {
     const g = gate(t, uuidMap);
     console.log(JSON.stringify({ t, ok: g.ok, pass: g.pass, repairedCount: g.repairedCount, rawRef: g.rawRef, unknown: g.unknown, malformed: g.malformed, converted: g.converted }));
+  }
+  // C13-1: 記号の写し（P1〜P4・P1〜P10）での部分一致
+  const m4 = { P1: 'id-1', P2: 'id-2', P3: 'id-3', P4: 'id-4' };
+  const m10 = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`P${i + 1}`, `id-${i + 1}`]));
+  for (const [t, m] of [['P10がトップ', m4], ['P1０がトップ', m10], ['P1さんが和了', m4], ['⟦P10⟧と⟦P1⟧', m10]]) {
+    const g = gate(t, m);
+    console.log(JSON.stringify({ t, map: Object.keys(m).length, pass: g.pass, converted: g.converted }));
   }
   const seg = JSON.stringify({ segments: [{ kind: 'name', name: 'リンカ' }, { kind: 'text', text: 'が親で四暗刻。' }, { kind: 'text', text: 'リンは4位' }] });
   console.log(joinSegments(seg), JSON.stringify(gate(joinSegments(seg), nameMap).leak));
