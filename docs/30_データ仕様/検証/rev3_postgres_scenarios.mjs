@@ -24,6 +24,7 @@
 //   ai_commentary_attempts.invoked を足した。舞台と物理削除・ゴミ箱の完全削除の順に ai_commentaries を足し、末尾の「25」で試す。
 //   判定の補助 private.can_press_table_commentary（v10Functions）は本文 §3b の5つ目のとおりに書いたもので、RPC そのものではない
 //   10版目のレビュー（C10・F10）: トリガー関数を security definer・search_path 空・public. 付きにした（既存のトリガー3つも）。
+// 13版目（DEC-059・060・065）: 写しの CHECK に名前（map_while_pending）・止められた数は3まで・時効の pending の直し方。
 // 13版目（DEC-059・060）: 表示名の CHECK を外し、試みに写しの決まり・直した数・止められた数を足した。「25」「25b」を直した
 // 12版目（DEC-052〜054）: 30日残す形にし、commentary_target_ok・commentary_prune を commentary_day_ok に置き換えた。表示名は2文字以上・囲みの記号なし。
 //   卓の日に手入力で足した半荘の実況は kind='manual' で半荘を指す。取っておく間は時刻（14日）で決める。
@@ -1137,12 +1138,20 @@ console.log('— 25: 10〜11版目の実況（前回の日の分・清算して�
   // 13版目（DEC-059・CT5-1・FT5-2）: 写しは生成の間だけ・直した数と止められた数
   await expectOk(db, 'pending の試みは写し（記号 → 枠の ID）を持てる',
     `insert into ai_commentary_attempts (group_id, used_on, kind, status, name_map) values ($1, current_date, 'manual', 'pending', '{"P1":"x"}')`, [A.g]);
-  await expectFail(db, 'done・failed の試みに写しを残すと CHECK で止まる', 'ai_commentary_attempts_check3',
+  await expectFail(db, 'done・failed の試みに写しを残すと CHECK で止まる', 'ai_commentary_attempts_map_while_pending',
     `insert into ai_commentary_attempts (group_id, used_on, kind, status, finished_at, name_map) values ($1, current_date, 'manual', 'failed', now(), '{"P1":"x"}')`, [A.g]);
   await expectFail(db, '直した数は負にならない', 'ai_commentary_attempts_repaired_count_check',
     `insert into ai_commentary_attempts (group_id, used_on, kind, status, finished_at, repaired_count) values ($1, current_date, 'manual', 'done', now(), -1)`, [A.g]);
   await expectOk(db, '止められた数（invalid_prompt）を持てる・入力は持たない',
     `insert into ai_commentary_attempts (group_id, used_on, kind, status, finished_at, refused_count) values ($1, current_date, 'manual', 'failed', now(), 2)`, [A.g]);
+  // 13版目のレビュー（F13-1・F13-7）
+  await expectFail(db, '止められた数は1回の呼び出しの中なので3まで', 'ai_commentary_attempts_refused_count_check',
+    `insert into ai_commentary_attempts (group_id, used_on, kind, status, finished_at, refused_count) values ($1, current_date, 'manual', 'failed', now(), 4)`, [A.g]);
+  const stale = (await one(db, `insert into ai_commentary_attempts (group_id, used_on, kind, status, name_map, started_at) values ($1, current_date, 'manual', 'pending', '{"P1":"x"}', now() - interval '10 minutes') returning id`, [A.g])).id;
+  await expectFail(db, '時効の pending を写しを残したまま failed に直すと止まる', 'ai_commentary_attempts_map_while_pending',
+    `update ai_commentary_attempts set status = 'failed', finished_at = now() where id = $1`, [stale]);
+  await expectOk(db, '時効の pending は写しを NULL にして failed に直せる（F13-1）',
+    `update ai_commentary_attempts set status = 'failed', finished_at = now(), name_map = null where id = $1`, [stale]);
   mark(await rows(B.g) === 2, 'ほかのグループの文には効かない');
   // 表の守り
   await expectFail(db, '卓の日の文は1半荘1行', 'ai_commentaries_one_per_hanchan',

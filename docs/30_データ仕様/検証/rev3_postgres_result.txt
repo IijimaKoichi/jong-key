@@ -17,12 +17,12 @@
 ✓ 最後の持ち主が退会しても、持ち主は自動で誰にも渡らない（DEC-008 決定4）
 ✓ グループと残りの所属者3人はそのまま
 — 15: 所属の削除・退会による後始末（RPC の経路は試していない。REV-PLAN-026）—
-✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"4d99058e-ea01-4bed-a177-b85bb4c0db59"}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"67d5917b-46e8-46cc-ab7d-c132083020b9"}
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の承認者（持ち主）は残る
-✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の claim の行は残り、申請者はそのまま — {"claimant_user_id":"e5fcd8c2-0680-4b3c-9330-8e2c7341be9c"}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の claim の行は残り、申請者はそのまま — {"claimant_user_id":"6ce8e4cd-2e73-4443-ad4d-c169f256383d"}
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: 抜けた人は A の所属者ではない
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の所属は残る
-✓ 退会（delete_account）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"8298a4d4-1a16-4f7c-a2e1-d612ad5040bf"}
+✓ 退会（delete_account）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"b8d06723-35cf-42a6-9463-18e6a98d7bf7"}
 ✓ 退会（delete_account）: A の claim の承認者（持ち主）は残る
 ✓ 退会（delete_account）: B の claim の行は残り、申請者は NULL — {"claimant_user_id":null}
 ✓ 退会（delete_account）: 抜けた人は A の所属者ではない
@@ -276,9 +276,12 @@
 ✓ 卓の日に手入力で足した半荘も1半荘1回（done の後に2本目の枠は取れない） — 狙いどおり拒否: duplicate key value violates unique constraint "ai_commentary_attempts_one_per_hanchan"
 ✓ [DB では防がない] kind=table で source=manual の半荘を指せる（RPC が断る）
 ✓ pending の試みは写し（記号 → 枠の ID）を持てる
-✓ done・failed の試みに写しを残すと CHECK で止まる — 狙いどおり拒否: new row for relation "ai_commentary_attempts" violates check constraint "ai_commentary_attempts_check3"
+✓ done・failed の試みに写しを残すと CHECK で止まる — 狙いどおり拒否: new row for relation "ai_commentary_attempts" violates check constraint "ai_commentary_attempts_map_while_pending"
 ✓ 直した数は負にならない — 狙いどおり拒否: new row for relation "ai_commentary_attempts" violates check constraint "ai_commentary_attempts_repaired_count_check"
 ✓ 止められた数（invalid_prompt）を持てる・入力は持たない
+✓ 止められた数は1回の呼び出しの中なので3まで — 狙いどおり拒否: new row for relation "ai_commentary_attempts" violates check constraint "ai_commentary_attempts_refused_count_check"
+✓ 時効の pending を写しを残したまま failed に直すと止まる — 狙いどおり拒否: new row for relation "ai_commentary_attempts" violates check constraint "ai_commentary_attempts_map_while_pending"
+✓ 時効の pending は写しを NULL にして failed に直せる（F13-1）
 ✓ ほかのグループの文には効かない
 ✓ 卓の日の文は1半荘1行 — 狙いどおり拒否: duplicate key value violates unique constraint "ai_commentaries_one_per_hanchan"
 ✓ 卓の日の文は半荘を指す — 狙いどおり拒否: new row for relation "ai_commentaries" violates check constraint "ai_commentaries_check"
@@ -316,4 +319,4 @@
 ✓ search_path が空の関数の中から group_plans を直せる（付け替えないトリガーが通る）
 ✓ ほかのグループなら同じ表示名でよい
 
-295/295 が期待どおり
+298/298 が期待どおり

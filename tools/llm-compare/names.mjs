@@ -2,6 +2,7 @@
 // 囲みを枠の ID に直す → 機械のゲート（写しに無い囲み＝name_unknown・囲みの外に名前＝name_leak・閉じていない囲み＝malformed）を、
 // rev.3 12版目 §3b commentary の ③④ のとおりに当てて数える。略称（名前の一部）が囲みの外にあれば partial として数える（ゲートでは見つけられない分）。
 // DEC-055: name_leak だけで落ちたら写しでそのまま直して通す（pass・repaired）。--rescore で保存済みの結果を数え直せる。
+// 13版目（DEC-059・065）: 本番は名前を記号（⟦P1⟧〜）で送る（V3）。表記ゆれ（Ｐ１・p1）は揃えて直し、直せない記号の形が残れば落とす。
 // 2回目（2026-10-21）: 囲みを付けない回への手当てを比べる。V0＝1回目の指示文・V1＝見直しの一文を足す・V2＝構造化出力（名前を別の要素で返させる）。
 // 鍵は環境変数 OPENAI_API_KEY からだけ読む。使い方: ./run-names.ps1（鍵を聞く）。回数は NAMES_RUNS（既定 5）・形は NAMES_VARIANTS（既定 V0,V1,V2）。
 // 結果は results/<日時>-names-<gpt|haiku>-results.md と .json（鍵は書かない。2026-10-21 20:32〜21:00 の分はモデル名なしのファイル名）
@@ -152,7 +153,9 @@ function gate(text, nameMap) {
   const rawRef = REF.test(text); REF.lastIndex = 0;
   const unknown = [];
   const converted = text.replace(new RegExp(`${OPEN}([^${OPEN}${CLOSE}]*)${CLOSE}`, 'g'), (all, inner) => {
-    const n = inner.trim();
+    const n0 = inner.trim();
+    // DEC-065 決定1: 全角・小文字を揃えてから写しを引く（Ｐ１・p1 → P1）
+    const n = has(n0) ? n0 : n0.normalize('NFKC').toUpperCase();
     if (has(n)) return `{{p:${nameMap[n]}}}`;
     unknown.push(inner);
     return all;
@@ -174,7 +177,10 @@ function gate(text, nameMap) {
     }
   }
   const tokens = (converted.match(REF) ?? []).length;
-  const ok = unknown.length === 0 && leak.length === 0 && malformed <= 0;
+  // DEC-065 決定1: 参照の外に記号の形（表記ゆれを含む）が残っていないか
+  const SYM = /[PpＰｐ][0-9０-９]+/g;
+  const symOutside = (outside.match(SYM) ?? []);
+  const ok = unknown.length === 0 && leak.length === 0 && malformed <= 0 && symOutside.length === 0;
   let repaired = null;
   let repairedCount = 0;
   if (!ok && unknown.length === 0 && malformed <= 0) {
@@ -183,17 +189,22 @@ function gate(text, nameMap) {
       if (x.ref) return x.s;
       const r = replaceLiteral(x.s, names, nameMap);
       repairedCount += r.count;
-      return r.s;
+      // 表記ゆれの記号を揃えて、写しにあれば直す（無ければそのまま残し、下の確かめで落とす）
+      return r.s.split(/(\{\{p:[^}]*\}\})/).map((piece) => piece.startsWith('{{p:') ? piece : piece.replace(SYM, (m) => {
+        const k = m.normalize('NFKC').toUpperCase();
+        if (has(k)) { repairedCount++; return `{{p:${nameMap[k]}}}`; }
+        return m;
+      })).join('');
     }).join('');
   }
   const finalText = repaired ?? converted;
   // 直した後の確かめ: 参照は写しの ID だけ・参照の外に名前が残っていない
   const refsOk = (finalText.match(REF) ?? []).every((r) => ids.has(r.slice(4, -2)));
   const finalOutside = outsideOf(finalText);
-  const stillLeak = names.some((n) => finalOutside.includes(n));
+  const stillLeak = names.some((n) => finalOutside.includes(n)) || /[PpＰｐ][0-9０-９]+/.test(finalOutside);
   const pass = (ok || repaired !== null) && refsOk && !stillLeak;
   const residual = partial.filter((sub) => finalOutside.includes(sub));
-  return { ok: ok && refsOk, pass, repaired: repaired !== null, repairedCount, rawRef, tokens, unknown, leak, malformed: Math.max(0, malformed), partial, residual, converted: finalText };
+  return { ok: ok && refsOk, pass, repaired: repaired !== null, repairedCount, rawRef, symbolLeft: !pass && repaired !== null && /[PpＰｐ][0-9０-９]+/.test(finalOutside), tokens, unknown, leak, malformed: Math.max(0, malformed), partial, residual, converted: finalText };
 }
 function render(converted, idToName) {
   return converted.replace(/\{\{p:([^}]+)\}\}/g, (_, id) => idToName[id] ?? '?');
@@ -295,7 +306,7 @@ if (process.argv.includes('--dry')) {
   }
   // 13版目の穴の例（C12-1〜3・F12-4・F12-10）。ID は本番と同じ UUID の形
   const uuidMap = { ab: '3fab12cd-0000-4000-8000-000000000001', 'A+': '3fab12cd-0000-4000-8000-000000000002', P1: '3fab12cd-0000-4000-8000-000000000003' };
-  for (const t of ['⟦ab⟧が先行し、abが勝利', 'A+が勝利', '{{p:山田太郎}}がトップ', '⟦constructor⟧が和了', 'P1が⟦P1⟧から']) {
+  for (const t of ['⟦ab⟧が先行し、abが勝利', 'A+が勝利', '{{p:山田太郎}}がトップ', '⟦constructor⟧が和了', 'P1が⟦P1⟧から', 'Ｐ１がトップ', 'p1が⟦ｐ１⟧から和了', 'P9がトップ']) {
     const g = gate(t, uuidMap);
     console.log(JSON.stringify({ t, ok: g.ok, pass: g.pass, repairedCount: g.repairedCount, rawRef: g.rawRef, unknown: g.unknown, malformed: g.malformed, converted: g.converted }));
   }
