@@ -17,3 +17,7 @@ node compare.mjs
 ```
 
 結果は `results/<日付>-<時刻>-results.md`（回すたびに別のファイル）（文と使った量）と `.json`。鍵は書き出さない。
+
+## 名前の囲みの試し（DEC-049・DEC-053）
+
+`./run-names.ps1`（OpenAI の鍵だけを聞く）→ `node names.mjs`。名前を `⟦⟧` で囲んで送り、返す文の囲みを rev.3 12版目のゲートで調べる。鍵なしで送る文とゲートの例だけ見るなら `node names.mjs --dry`。結果は `results/<日時>-names-results.md`・`.json`
