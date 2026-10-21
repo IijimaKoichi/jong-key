@@ -10,6 +10,7 @@
 // 7版目（2026-10-21。DEC-023〜032・相互レビュー C7・F7）: 舞台に session_events・ai_commentary_hanchans・hanchans.ended_at・
 //   ai_commentary_usage.kind を足し、末尾の「22」で清算・自動清算・後から届いた半荘・清算を解ける人・ゴミ箱を試す。
 //   判定の補助関数（v7Functions）は本文 §3d・§3b のとおりに書いたもので、RPC そのものではない
+// 2026-10-21（DEC-058）: 進行中の卓がある日の自動清算は最後の保存から48時間・清算するときに卓も ended（auto_close_due・auto_close_one と「22」の場面）
 // 8版目（2026-10-21。DEC-033〜038）: group_plans の store・bound_at・未結び（group_id NULL）・付け替えないトリガー、
 //   circle_plan_reservations・billing_events・billing_syncs・ad_interstitials・ai_commentary_usage.count >= 0 を足し、
 //   末尾の「23」で試す。can_table に (c) 未結びのサークルプランを持つ買った人 を足した
@@ -94,7 +95,10 @@ const v7Functions = `
       where s.id = sid and s.closed_at is null and s.deleted_at is null and g.deleted_at is null
         and exists (select 1 from public.hanchans h where h.session_id = s.id and h.deleted_at is null)
         and at_now >= private.jst_next6(s.played_on)
-        and at_now >= s.last_saved_at + interval '6 hours')
+        -- DEC-058（2026-10-21）: その日の卓が進行中なら②は6時間でなく48時間（AUTO_CLOSE_LIVE_TABLE_HOURS）
+        and at_now >= s.last_saved_at + case when exists (select 1 from public.live_tables t
+                                                           where t.id = s.live_table_id and t.status = 'live')
+                                             then interval '48 hours' else interval '6 hours' end)
   $f$;
   -- 自動清算の仕事の1件（§3d 仕事の書き方: グループの行を skip locked で取ってから見直す）
   create function private.auto_close_one(sid uuid, at_now timestamptz) returns bool language plpgsql as $f$
@@ -106,6 +110,9 @@ const v7Functions = `
     perform 1 from public.sessions where id = sid for update;
     if not private.auto_close_due(sid, at_now) then return false; end if;
     update public.sessions set closed_at = at_now, closed_kind = 'auto', closed_by = null where id = sid;
+    -- DEC-058 決定2: 進行中の卓が残る日を清算するときは卓も終える（TBD-015 (4)）
+    update public.live_tables set status = 'ended', updated_at = at_now
+      where id = (select live_table_id from public.sessions where id = sid) and status = 'live';
     insert into public.session_events (session_id, group_id, kind, at) values (sid, g, 'auto-closed', at_now);
     return true;
   end $f$;
@@ -790,6 +797,28 @@ console.log('— 22: 自動清算（DEC-028 決定1・§3d）—');
   mark(await count(db, `select count(*) from session_events where session_id = $1 and kind = 'auto-closed'`, [A.s]) === 1, '変更の記録に auto-closed が1行');
   mark((await one(db, `select private.auto_close_one($1, '2026-10-20T10:00:00+09:00') as v`, [A.s])).v === false &&
     await count(db, `select count(*) from session_events where session_id = $1 and kind = 'auto-closed'`, [A.s]) === 1, '2回目は何もしない（記録も増えない）');
+}
+
+console.log('— 22: 進行中の卓がある日の自動清算（DEC-058）—');
+{
+  const db = await fresh();
+  const A = await stage(db, 'A');
+  await db.query(`update sessions set played_on = '2026-10-19', last_saved_at = '2026-10-19T22:00:00+09:00' where id = $1`, [A.s]);
+  await db.query(`update live_tables set status = 'live' where id = $1`, [A.lt]);
+  const due = async at => (await one(db, `select private.auto_close_due($1, $2::timestamptz) as v`, [A.s, at])).v;
+  mark(await due('2026-10-20T06:00:00+09:00') === false, '卓が進行中なら、翌朝6時・最後の保存から8時間でも清算しない');
+  mark(await due('2026-10-21T21:59:00+09:00') === false, '最後の保存から48時間の前（47時間59分）は清算しない');
+  mark(await due('2026-10-21T22:00:00+09:00') === true, '最後の保存から48時間で清算する');
+  mark((await one(db, `select private.auto_close_one($1, '2026-10-21T22:00:00+09:00') as v`, [A.s])).v === true, '48時間の仕事の1件が清算する');
+  mark((await one(db, `select status from live_tables where id = $1`, [A.lt])).status === 'ended', '清算するときに卓も ended にする（TBD-015 (4)）');
+  mark(await count(db, `select count(*) from session_events where session_id = $1 and kind = 'auto-closed'`, [A.s]) === 1, '変更の記録は auto-closed の1行');
+  mark((await one(db, `select private.late_arrival_ok($1, '2026-10-20T07:30:00+09:00', '2026-10-22T08:00:00+09:00') as v`, [A.s])).v === true,
+    '翌朝に通信断のまま打った半荘（清算より前）は後から届いても受ける');
+  mark((await one(db, `select private.late_arrival_ok($1, '2026-10-21T23:00:00+09:00', '2026-10-22T08:00:00+09:00') as v`, [A.s])).v === false,
+    '48時間の清算より後に打った半荘は受けない');
+  const B = await stage(db, 'B');
+  await db.query(`update sessions set played_on = '2026-10-19', last_saved_at = '2026-10-19T22:00:00+09:00' where id = $1`, [B.s]);
+  mark((await one(db, `select private.auto_close_due($1, '2026-10-20T06:00:00+09:00'::timestamptz) as v`, [B.s])).v === true, '卓を終えた日（ended）は今までどおり6時間で清算する');
 }
 
 console.log('— 22: 清算の後に届いた半荘（DEC-030）—');
