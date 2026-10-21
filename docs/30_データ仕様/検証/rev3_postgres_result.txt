@@ -17,12 +17,12 @@
 ✓ 最後の持ち主が退会しても、持ち主は自動で誰にも渡らない（DEC-008 決定4）
 ✓ グループと残りの所属者3人はそのまま
 — 15: 所属の削除・退会による後始末（RPC の経路は試していない。REV-PLAN-026）—
-✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"f272259c-0972-48b8-9477-78a92fd7c638"}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"124c0095-5b02-4211-956a-6ef4fac0cd18"}
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の承認者（持ち主）は残る
-✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の claim の行は残り、申請者はそのまま — {"claimant_user_id":"3a7efb16-8253-4af1-a2c4-b8b0cf00bce1"}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の claim の行は残り、申請者はそのまま — {"claimant_user_id":"9f5af242-d749-45d3-859d-8281c195cf59"}
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: 抜けた人は A の所属者ではない
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の所属は残る
-✓ 退会（delete_account）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"1c177dcf-27d9-40a2-ba5d-77463d78d076"}
+✓ 退会（delete_account）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"d4927917-36fb-4620-bc2f-fda732b56b41"}
 ✓ 退会（delete_account）: A の claim の承認者（持ち主）は残る
 ✓ 退会（delete_account）: B の claim の行は残り、申請者は NULL — {"claimant_user_id":null}
 ✓ 退会（delete_account）: 抜けた人は A の所属者ではない
@@ -246,15 +246,16 @@
 ✓ 退会で課金用の ID は残り、アカウントとの対応だけ切れる（DEC-042 決定2）
 — 25: 10〜11版目の実況（前回の日の分・清算していない日は残す・名前は枠の参照・押せる人・自動の呼び出し。DEC-044〜050）—
 ✓ 対局日は端末の値でなく、トリガーがセッションから写す
-✓ 同じ対局日のもう1つの卓には作れる
-✓ 同じ対局日のもう1つの卓（別のセッション）の文は並べて残る（DEC-048 決定1）
-✓ 残っている日より前で、文の無い日には作れない（先週の分を今日入れた。DEC-048 決定3）
-✓ 新しい日には作れる
-✓ 前の日が清算されていなければ、新しい日の文を足しても消えない（日をまたぐ2卓。DEC-048 決定2）
-✓ 清算していない前の日（文が残っている）にはまだ作れる（卓A に実況が付き続ける）
-✓ 前の日の卓に足しても、新しい日の文は消えない
-✓ 前の日が清算されたら、もう作れない
-✓ 新しい日の文を足す前に、清算した前の日の文だけが消える
+✓ 同じ対局日のもう1つの卓の文も並べて残る
+✓ 別の日の文を足しても前の日の文は消えない（入れ替えは無い。日をまたいだ2卓・先週の分も並ぶ）
+✓ 30日の中の日には作れる（昨日・今日）
+✓ 対局日が30日より前の日には作れない
+✓ 対局日から30日を過ぎると作れない（30日目までは作れる）
+✓ 境界: 対局日＋30日の日までは作れ、その次の日は作れない
+✓ ゴミ箱の日には作れない
+✓ 30日を過ぎた文を消す仕事（played_on < 今日-30）は、30日の中の文を消さない
+✓ 卓の日に手入力で足した半荘の実況は kind=manual でその半荘を指せる
+✓ その試みも kind=manual で半荘を指せる
 ✓ ほかのグループの文には効かない
 ✓ 卓の日の文は1半荘1行 — 狙いどおり拒否: duplicate key value violates unique constraint "ai_commentaries_one_per_hanchan"
 ✓ 卓の日の文は半荘を指す — 狙いどおり拒否: new row for relation "ai_commentaries" violates check constraint "ai_commentaries_check"
@@ -270,12 +271,13 @@
 ✓ サークルのグループでも、卓を開いた本人（個人プラン）は押せる（DEC-050 決定2）
 ✓ 支払いの猶予の間はサークルのグループのまま
 ✓ 猶予の後の取っておく間は、持ち主・席の人・卓を開いた人も押せない（DEC-050 決定3）
+✓ 取っておく14日を過ぎたら、枠を空ける仕事が遅れて結ばれたままでも個人プランの卓の決まり（顔ぶれ）に戻る（F11-7）
 ✓ 個人プランの卓: 卓を開いた人とその日の顔ぶれ（無料の人も）は押せる（DEC-045 決定1）
 ✓ 個人プランの卓: 持ち主でも、その日に卓にいなければ押せない
 ✓ グループを抜けた顔ぶれは押せない
 ✓ 消されたグループでは卓を開いた人も押せない
 — 25b: 10版目のレビュー（search_path の空の RPC の中のトリガー・消さない操作。C10-1・F10-1・F10-12・F10-14）—
-✓ search_path が空の関数の中から、消す判定を通して文を足せる（対局日のトリガーが通る）
+✓ search_path が空の関数の中から文を足せる（対局日のトリガーが通る）
 ✓ 足した文が入った
 ✓ search_path が空の関数の中から枠の表示名を変えられる
 ✓ search_path が空の関数の中から、連携している人の所属を消せる（所属の後始末・枠の released のトリガーが通る）
@@ -284,6 +286,10 @@
 ✓ 手入力と卓の文が同じ日に並ぶ
 ✓ 同じグループに同じ表示名の枠は作れない（アーカイブした枠も数える） — 狙いどおり拒否: duplicate key value violates unique constraint "group_players_group_id_display_name_key"
 ✓ ほかの枠と同じ表示名へは変えられない — 狙いどおり拒否: duplicate key value violates unique constraint "group_players_group_id_display_name_key"
+✓ 1文字の表示名は作れない（DEC-053 決定2） — 狙いどおり拒否: new row for relation "group_players" violates check constraint "group_players_name_ok"
+✓ 囲みの記号を含む表示名は作れない（DEC-053 決定3） — 狙いどおり拒否: new row for relation "group_players" violates check constraint "group_players_name_ok"
+✓ 前後の空白・全角半角が違えば別の名前として通る（DEC-051 の今の読み。空白は RPC が落とす）
+✓ search_path が空の関数の中から group_plans を直せる（付け替えないトリガーが通る）
 ✓ ほかのグループなら同じ表示名でよい
 
-266/266 が期待どおり
+272/272 が期待どおり
