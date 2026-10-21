@@ -23,7 +23,7 @@
 //   ai_commentary_attempts.invoked を足した。舞台と物理削除・ゴミ箱の完全削除の順に ai_commentaries を足し、末尾の「25」で試す。
 //   判定の補助 private.can_press_table_commentary（v10Functions）は本文 §3b の5つ目のとおりに書いたもので、RPC そのものではない
 //   10版目のレビュー（C10・F10）: トリガー関数を security definer・search_path 空・public. 付きにした（既存のトリガー3つも）。
-// 11版目（DEC-048〜050）: 1グループ1日のトリガー・名前を消すトリガー・世代番号を外し、判定の補助 commentary_target_ok・commentary_prune を足した。
+// 11版目（DEC-048〜051）: 表示名をグループで一意に。1グループ1日のトリガー・名前を消すトリガー・世代番号を外し、判定の補助 commentary_target_ok・commentary_prune を足した。
 //   can_press_table_commentary は猶予の後の取っておく間は偽。「25」を書き直した
 //   「25b」で、本文の RPC と同じ search_path の空の関数（t_sp_*。検証の補助）の中から文を足す・表示名を変える・所属を消すのを試す
 import { readFileSync } from 'node:fs';
@@ -1140,6 +1140,13 @@ console.log('— 25b: 10版目のレビュー（search_path の空の RPC の中
   await expectOk(db, '同じ対局日の手入力のセッションの文も並べて残る（kind が混ざる）',
     `insert into ai_commentaries (group_id, session_id, played_on, kind, body) values ($1, $2, current_date, 'manual', '{}')`, [A.g, sm]);
   mark(await count(db, `select count(distinct kind) from ai_commentaries where group_id = $1`, [A.g]) === 2, '手入力と卓の文が同じ日に並ぶ');
+  // 表示名はグループで一意（DEC-051）
+  await expectFail(db, '同じグループに同じ表示名の枠は作れない（アーカイブした枠も数える）', 'group_players_group_id_display_name_key',
+    `insert into group_players (group_id, display_name, color) values ($1, 'A-P1', '#000')`, [A.g]);
+  await expectFail(db, 'ほかの枠と同じ表示名へは変えられない', 'group_players_group_id_display_name_key',
+    `update group_players set display_name = 'A-P0' where id = $1`, [A.pl[2]]);
+  const G2 = (await one(db, `insert into groups (name) values ('G2') returning id`)).id;
+  await expectOk(db, 'ほかのグループなら同じ表示名でよい', `insert into group_players (group_id, display_name, color) values ($1, 'A-P0', '#000')`, [G2]);
 }
 
 console.log(`\n${results.filter(Boolean).length}/${results.length} が期待どおり`);
