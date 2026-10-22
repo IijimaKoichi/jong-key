@@ -67,13 +67,17 @@ const judgeFunctions = `
 
 // 10〜11版目の判定の補助関数（本文 §3b の5〜7つ目・DEC-045・048・050）
 const v10Functions = `
+  -- 15版目のレビュー ALT-01（本文 §3b の6つ目）: そのグループに持ち主がいるか
+  create function private.has_owner(g uuid) returns bool language sql stable security definer set search_path = '' as $f$
+    select exists (select 1 from public.group_memberships m where m.group_id = g and m.role = 'owner')
+  $f$;
   create function private.can_press_table_commentary(hid uuid) returns bool language sql stable security definer set search_path = '' as $f$
     with x as (select s.group_id, s.id as sid, t.started_by from public.hanchans h join public.sessions s on s.id = h.session_id
                left join public.live_tables t on t.id = s.live_table_id where h.id = hid)
     -- 14版目: ①その卓を開いた本人・③その日の顔ぶれ。②（サークルの持ち主と席の人）と取っておく間は凍結（DEC-066。本文 §3e に元の式）
-    -- 15版目（DEC-074 決定2）: 持ち主のいない（読むだけの）グループでは偽
+    -- 15版目（DEC-074 決定2）: 持ち主のいない（読むだけの）グループでは偽。15版目のレビュー ALT-01 で private.has_owner に寄せた
     select coalesce((select private.is_member(x.group_id)
-      and exists (select 1 from public.group_memberships m where m.group_id = x.group_id and m.role = 'owner') and (
+      and private.has_owner(x.group_id) and (
       x.started_by = auth.uid()
       or exists (select 1 from public.session_players sp join public.group_players gp on gp.id = sp.player_id
                  where sp.session_id = x.sid and gp.linked_user_id = auth.uid())) from x), false)
@@ -399,7 +403,7 @@ console.log('— 19: 持ち主のいないグループは読むだけ（15版目
   await expectFail(db, '個人プランの見る人も、読むだけのグループで卓を開けない', 'table mode requires a paid plan', `select open_live_table($1, gen_random_uuid())`, [A.g]);
   await expectFail(db, '個人プランの見る人も、通信断の卓の最初の半荘を送れない', 'table mode requires a paid plan', `select first_offline_table_save($1, gen_random_uuid())`, [A.g]);
   await expectFail(db, '持ち主になる RPC（take_over_group）は無い（DEC-073 決定1）', 'does not exist', `select take_over_group($1)`, [A.g]);
-  // DEC-073 決定5: 元の持ち主が同じアカウントで入り直しても（招待で見る人として所属する）、持ち主にならない
+  // DEC-073 決定5: 元の持ち主が同じアカウントで入り直しても、持ち主にならない。所属は直接 INSERT する防御の確かめ（読むだけのグループには招待で入れない＝DEC-074 決定1。join_group は RPC で未実装。C15-3）
   await as(db, null);
   await db.query(`insert into group_memberships (group_id, user_id) values ($1, $2)`, [A.g, A.owner]);
   await db.query(`insert into user_entitlements (user_id, active, expires_at) values ($1, true, now() + interval '30 days')`, [A.owner]);  // paidOwner はこの場面より後で定義
@@ -1225,6 +1229,17 @@ console.log('— 15版目（DEC-074 決定2）: 読むだけのグループで�
   mark(presser !== null, '持ち主がいる間は、その日の顔ぶれの見る人が［実況を作る］を押せる');
   await db.query(`delete from group_memberships where group_id = $1 and user_id = $2`, [A.g, A.owner]);
   mark(presser !== null && (await press(presser)) === false, '持ち主が抜けて読むだけになったら、同じ人でも押せない（DEC-074 決定2）');
+}
+
+console.log('— 15版目のレビュー（ALT-01・C15-1〜3）: private.has_owner —');
+{
+  const db = await fresh();
+  const A = await stage(db, 'A');
+  const B = await stage(db, 'B');
+  const ho = async (g) => (await one(db, `select private.has_owner($1) as v`, [g])).v;
+  mark(await ho(A.g) === true && await ho(B.g) === true, '持ち主のいるグループで has_owner は真');
+  await db.query(`delete from group_memberships where group_id = $1 and user_id = $2`, [A.g, A.owner]);
+  mark(await ho(A.g) === false && await ho(B.g) === true, '持ち主が抜けたグループだけ偽（ほかのグループは変わらない）');
 }
 
 console.log(`\n${results.filter(Boolean).length}/${results.length} が期待どおり`);
