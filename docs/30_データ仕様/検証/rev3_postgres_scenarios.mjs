@@ -210,12 +210,13 @@ async function fresh({ withReleaseTrigger = true, naiveRuleTrigger = false } = {
     end $f$;
     -- 2026-10-21（レビュー FT5-1）: 終えた卓へ後から届いた半荘を役割で受けるか（REV-PLAN-054）。status は見ない（put_live_table だけが ended で拒む）。清算との時刻は late_arrival_ok
     create function table_late_save_ok(lt uuid) returns bool language sql stable as $f$
+      -- 14版目のレビュー（C14-1・F14-1）: 開いた本人でも、今の持ち主でなければ受けない（抜けて見る人として戻った元の持ち主を通さない。DEC-061 決定3・DEC-067 決定1）
       select exists (select 1 from live_tables t where t.id = lt and t.started_by = auth.uid() and t.opened_paid
-                     and private.is_member(t.group_id))
+                     and private.is_owner(t.group_id))
     $f$;
     create function table_continue_ok(lt uuid) returns bool language sql stable as $f$
       select exists (select 1 from live_tables t where t.id = lt and t.started_by = auth.uid() and t.status = 'live'
-                     and private.is_member(t.group_id)
+                     and private.is_owner(t.group_id)
                      and (t.opened_paid or private.can_table(t.group_id)))
     $f$;
     -- 本文 §3b: 通信断で開いた卓の最初の半荘（卓の行が無い）。その時点の can_table で決め、真なら opened_paid で行を作る
@@ -1177,6 +1178,31 @@ console.log('— 25b: 10版目のレビュー（search_path の空の RPC の中
   await db.exec(`create function t_sp_rebind(pid uuid) returns void language plpgsql security definer set search_path = '' as $f$ begin update public.group_plans set expires_at = expires_at + interval '1 day' where id = pid; end $f$;`);
   await expectOk(db, 'search_path が空の関数の中から group_plans を直せる（付け替えないトリガーが通る）', `select t_sp_rebind($1)`, [A.plan]);
   await expectOk(db, 'ほかのグループなら同じ表示名でよい', `insert into group_players (group_id, display_name, color) values ($1, 'A-P0', '#000')`, [G2]);
+}
+
+console.log('— 14版目のレビュー（C14-1・F14-1）: 持ち主が抜けて別の人が引き継いだ後、元の持ち主が見る人として戻ったときの卓 —');
+{
+  const db = await fresh();
+  const A = await stage(db, 'A');
+  const lt = '00000000-0000-0000-0000-0000000000c1';
+  await paidOwner(db, A.owner);
+  await as(db, A.owner);
+  await expectOk(db, '有料の持ち主が卓を開く', `select open_live_table($1, $2)`, [A.g, lt]);
+  mark((await one(db, `select table_late_save_ok($1) as v`, [lt])).v === true, '持ち主のままなら、開いた本人の後着の半荘は受ける');
+  await as(db, null);
+  await db.query(`delete from group_memberships where group_id = $1 and user_id = $2`, [A.g, A.owner]);
+  mark((await one(db, `select status from live_tables where id = $1`, [lt])).status === 'ended', '持ち主が抜けたら卓は ended（DEC-061 決定3）');
+  await as(db, A.newbie);
+  await expectOk(db, '見る人が引き継ぐ', `select take_over_group($1)`, [A.g]);
+  await as(db, null);
+  await db.query(`insert into group_memberships (group_id, user_id) values ($1, $2)`, [A.g, A.owner]);
+  mark(await count(db, `select count(*) from group_memberships where group_id = $1 and role = 'owner'`, [A.g]) === 1, '元の持ち主は見る人として戻れる（持ち主は1人のまま）');
+  await as(db, A.owner);
+  mark((await one(db, `select table_late_save_ok($1) as v`, [lt])).v === false, '見る人として戻った元の持ち主の、自分が開いた卓への後着の半荘は受けない（DEC-061 決定3・DEC-067 決定1）');
+  mark((await one(db, `select table_continue_ok($1) as v`, [lt])).v === false, '見る人として戻った元の持ち主は、卓の続きも書けない');
+  await as(db, A.newbie);
+  mark((await one(db, `select table_late_save_ok($1) as v`, [lt])).v === false, '新しい持ち主も、前の人の卓には足さない（開いた本人でない）');
+  await as(db, null);
 }
 
 console.log(`\n${results.filter(Boolean).length}/${results.length} が期待どおり`);
