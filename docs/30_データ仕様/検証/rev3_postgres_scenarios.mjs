@@ -37,6 +37,7 @@
 //   凍結した表（group_plans・circle_plan_reservations・group_plan_seats）は形が残るので、舞台に行を入れたまま形の場面（23・24）を残す。
 //   判定の場面のうちサークルの分だけを外し、外した理由を各所に書いた。assign_plan_seat・release_plan_seat の写しも凍結で外した
 // 15版目（2026-10-22。DEC-073）: ［引き継ぐ］（take_over_group）をやめた。写しの関数を外し、それを使う場面（19・22 の清算を解ける人・
+// 15版目の追記（DEC-074）: can_press_table_commentary は持ち主のいない（読むだけの）グループで偽。末尾に場面を足した
 //   14版目のレビュー C14-1・F14-1）を、持ち主がいなくなったグループは読むだけ（見る人は読めるが書けない・元の持ち主が戻っても持ち主に
 //   ならない・ほかの見る人も書けない）を確かめる形に書き直した。上の6版目の「持ち主のいないグループは引き継げる」は15版目で使わない
 import { readFileSync } from 'node:fs';
@@ -70,7 +71,9 @@ const v10Functions = `
     with x as (select s.group_id, s.id as sid, t.started_by from public.hanchans h join public.sessions s on s.id = h.session_id
                left join public.live_tables t on t.id = s.live_table_id where h.id = hid)
     -- 14版目: ①その卓を開いた本人・③その日の顔ぶれ。②（サークルの持ち主と席の人）と取っておく間は凍結（DEC-066。本文 §3e に元の式）
-    select coalesce((select private.is_member(x.group_id) and (
+    -- 15版目（DEC-074 決定2）: 持ち主のいない（読むだけの）グループでは偽
+    select coalesce((select private.is_member(x.group_id)
+      and exists (select 1 from public.group_memberships m where m.group_id = x.group_id and m.role = 'owner') and (
       x.started_by = auth.uid()
       or exists (select 1 from public.session_players sp join public.group_players gp on gp.id = sp.player_id
                  where sp.session_id = x.sid and gp.linked_user_id = auth.uid())) from x), false)
@@ -1210,6 +1213,18 @@ console.log('— 14版目のレビュー（C14-1・F14-1）: 持ち主が抜け�
   await as(db, A.newbie);
   mark((await one(db, `select table_late_save_ok($1) as v`, [lt])).v === false && (await one(db, `select table_continue_ok($1) as v`, [lt])).v === false, 'ほかの見る人も、その卓には足せない（開いた本人でも持ち主でもない）');
   await as(db, null);
+}
+
+console.log('— 15版目（DEC-074 決定2）: 読むだけのグループでは、見る人が新しく実況を作れない —');
+{
+  const db = await fresh();
+  const A = await stage(db, 'A');
+  const press = async (u) => { await as(db, u); const v = (await one(db, `select private.can_press_table_commentary($1) as v`, [A.h])).v; await as(db, null); return v; };
+  let presser = null;
+  for (const u of [A.second, A.member, A.newbie]) { if (await press(u)) { presser = u; break; } }
+  mark(presser !== null, '持ち主がいる間は、その日の顔ぶれの見る人が［実況を作る］を押せる');
+  await db.query(`delete from group_memberships where group_id = $1 and user_id = $2`, [A.g, A.owner]);
+  mark(presser !== null && (await press(presser)) === false, '持ち主が抜けて読むだけになったら、同じ人でも押せない（DEC-074 決定2）');
 }
 
 console.log(`\n${results.filter(Boolean).length}/${results.length} が期待どおり`);
