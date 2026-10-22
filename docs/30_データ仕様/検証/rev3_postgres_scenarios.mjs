@@ -36,6 +36,9 @@
 //   can_press_table_commentary は①開いた本人・③その日の顔ぶれだけ。サークルプランの分岐（can_table (b)(c)・②・取っておく間）は凍結（本文 §3e）。
 //   凍結した表（group_plans・circle_plan_reservations・group_plan_seats）は形が残るので、舞台に行を入れたまま形の場面（23・24）を残す。
 //   判定の場面のうちサークルの分だけを外し、外した理由を各所に書いた。assign_plan_seat・release_plan_seat の写しも凍結で外した
+// 15版目（2026-10-22。DEC-073）: ［引き継ぐ］（take_over_group）をやめた。写しの関数を外し、それを使う場面（19・22 の清算を解ける人・
+//   14版目のレビュー C14-1・F14-1）を、持ち主がいなくなったグループは読むだけ（見る人は読めるが書けない・元の持ち主が戻っても持ち主に
+//   ならない・ほかの見る人も書けない）を確かめる形に書き直した。上の6版目の「持ち主のいないグループは引き継げる」は15版目で使わない
 import { readFileSync } from 'node:fs';
 const [pgliteUrl, draftPath] = process.argv.slice(2);
 const { PGlite } = await import(pgliteUrl);
@@ -117,7 +120,7 @@ const v7Functions = `
         and ended <= received + interval '5 minutes'
       from public.sessions s where s.id = sid), false)
   $f$;
-  -- 清算を解けるか（14版目・DEC-067 決定1）: そのグループの持ち主だけ。記録した人かどうかは見ない。持ち主がいなければ誰も解けない（［引き継ぐ］の後に解く）
+  -- 清算を解けるか（14版目・DEC-067 決定1）: そのグループの持ち主だけ。記録した人かどうかは見ない。持ち主がいなければ誰も解けない（15版目・DEC-073: 持ち主のいないグループは読むだけで、その後も誰も解けない）
   create function private.can_reopen(sid uuid) returns bool language sql stable security definer set search_path = '' as $f$
     select coalesce((select private.is_owner(s.group_id) from public.sessions s where s.id = sid), false)
   $f$;
@@ -227,15 +230,7 @@ async function fresh({ withReleaseTrigger = true, naiveRuleTrigger = false } = {
       insert into live_tables (id, group_id, started_by, status, opened_paid, seq, rev, started_at, updated_at)
         values (lt, g, auth.uid(), 'live', true, 1, 1, now(), now());
     end $f$;
-    -- 本文 §3b: take_over_group（グループの行のロック → 持ち主がいないことを確かめる → 呼び手を持ち主に）
-    create function take_over_group(g uuid) returns void language plpgsql as $f$
-    begin
-      perform 1 from groups where id = g for update;  -- 消されたグループでも引き継げる（REV-PLAN-050）
-      if not found then raise exception 'group not found'; end if;
-      if not exists (select 1 from group_memberships where group_id = g and user_id = auth.uid()) then raise exception 'not a member'; end if;
-      if exists (select 1 from group_memberships where group_id = g and role = 'owner') then raise exception 'group already has an owner'; end if;
-      update group_memberships set role = 'owner' where group_id = g and user_id = auth.uid();
-    end $f$;`);
+    -- 15版目（DEC-073）: take_over_group（6〜14版目の写し）は外した。本文 §3e の「外したもの」に元の文`);
   return db;
 }
 const one = async (db, q, p = []) => (await db.query(q, p)).rows[0];
@@ -379,34 +374,47 @@ for (const way of ['所属の行の削除（leave_group・remove_member が行�
   mark((await isMember(db, B.g, A.member)) === !quit, `${way}: B の所属は${quit ? '消える' : '残る'}`);
 }
 
-console.log('— 19: 持ち主のいないグループを引き継ぐ（DEC-008 決定3・4。5版目）—');
+console.log('— 19: 持ち主のいないグループは読むだけ（15版目・DEC-073。5〜14版目の「引き継ぐ」の場面は書き直した）—');
+// 15版目（DEC-073）: ［引き継ぐ］はやめた。5〜14版目の「見る人が take_over_group で持ち主になれる」「持ち主1人の索引の下でも通る」
+//   「持ち主がいると引き継げない」「所属していないと引き継げない」は、関数ごと無くなったので外した。代わりに、持ち主が0人のまま
+//   誰も書けず（書きの RPC はどれも持ち主だけ。ここでは判定の関数と写しの RPC で見る）、読める（is_member）ことを確かめる
 {
   const db = await fresh();
-  const A = await stage(db, 'A');
+  const A = await stage(db, 'A');  // second は個人プランを持つ見る人
+  const owners = async () => count(db, `select count(*) from group_memberships where group_id = $1 and role = 'owner'`, [A.g]);
+  const writes = async u => {  // 書きの判定（持ち主・卓モード・清算を解く）がどれか真なら true
+    await as(db, u);
+    const v = await one(db, `select private.is_owner($1) as o, private.can_table($1) as t, private.can_reopen($2) as r`, [A.g, A.s]);
+    return v.o || v.t || v.r;
+  };
   await expectOk(db, '最後の持ち主が抜けるのは止めない（所属の行を消せる）', `delete from group_memberships where group_id = $1 and user_id = $2`, [A.g, A.owner]);
-  mark(await count(db, `select count(*) from group_memberships where group_id = $1 and role = 'owner'`, [A.g]) === 0, 'グループは持ち主なしで残る');
-  await as(db, A.newbie);
-  await expectOk(db, '見る人が［引き継ぐ］を押すと持ち主になれる', `select take_over_group($1)`, [A.g]);
-  mark(await isOwner(db, A.g, A.newbie), '引き継いだ人は持ち主');
-  // 14版目（DEC-067 決定5）: 持ち主1人の索引の下でも［引き継ぐ］は通り、持ち主は1人のまま
-  mark(await count(db, `select count(*) from group_memberships where group_id = $1 and role = 'owner'`, [A.g]) === 1, '持ち主1人の索引の下でも take_over_group は通り、持ち主は1人');
-  await as(db, A.member);
-  await expectFail(db, '持ち主がいるグループは、ほかの人が引き継げない（同時に押す場合は §5 の14。試していない）', 'group already has an owner', `select take_over_group($1)`, [A.g]);
-  const B = await stage(db, 'B');
-  await as(db, B.newbie);
-  await expectFail(db, '所属していないグループは引き継げない', 'not a member', `select take_over_group($1)`, [A.g]);
+  mark(await owners() === 0, 'グループは持ち主なしで残る（誰にも渡らない）');
+  mark(await count(db, `select count(*) from hanchans h join sessions s on s.id = h.session_id where s.group_id = $1`, [A.g]) === 1, '記録は消えない');
+  mark(await isMember(db, A.g, A.second) && await isMember(db, A.g, A.member) && await isMember(db, A.g, A.newbie), '残った見る人は読める（is_member が真）');
+  mark(!(await writes(A.second)) && !(await writes(A.member)) && !(await writes(A.newbie)), '残った見る人は誰も書けない（持ち主でない・卓モードも清算を解くのも偽。個人プランの人も）');
+  await as(db, A.second);
+  await expectFail(db, '個人プランの見る人も、読むだけのグループで卓を開けない', 'table mode requires a paid plan', `select open_live_table($1, gen_random_uuid())`, [A.g]);
+  await expectFail(db, '個人プランの見る人も、通信断の卓の最初の半荘を送れない', 'table mode requires a paid plan', `select first_offline_table_save($1, gen_random_uuid())`, [A.g]);
+  await expectFail(db, '持ち主になる RPC（take_over_group）は無い（DEC-073 決定1）', 'does not exist', `select take_over_group($1)`, [A.g]);
+  // DEC-073 決定5: 元の持ち主が同じアカウントで入り直しても（招待で見る人として所属する）、持ち主にならない
+  await as(db, null);
+  await db.query(`insert into group_memberships (group_id, user_id) values ($1, $2)`, [A.g, A.owner]);
+  await db.query(`insert into user_entitlements (user_id, active, expires_at) values ($1, true, now() + interval '30 days')`, [A.owner]);  // paidOwner はこの場面より後で定義
+  mark(await owners() === 0, '元の持ち主が入り直しても、持ち主は0人のまま（読むだけのまま）');
+  mark(await isMember(db, A.g, A.owner) && !(await writes(A.owner)), '入り直した元の持ち主は読めるが、書けない（個人プランがあっても）');
+  await as(db, A.owner);
+  await expectFail(db, '入り直した元の持ち主は卓を開けない', 'table mode requires a paid plan', `select open_live_table($1, gen_random_uuid())`, [A.g]);
   await as(db, null);
 }
 {
-  // REV-PLAN-050・F5-2: 持ち主が消して抜けた後、残った所属者が引き継いで戻せる
+  // 15版目（DEC-073）: 5〜14版目の「持ち主が消して抜けた後、残った所属者が引き継いで戻せる（REV-PLAN-050・F5-2）」は無くなった。
+  //   持ち主がいないまま消されたグループは、誰も戻せない（restore_group は持ち主だけ。所属の表を直接読む＝F4-1）
   const db = await fresh();
   const A = await stage(db, 'A');
   await db.query(`update groups set deleted_at = now() where id = $1`, [A.g]);
   await db.query(`select delete_account($1)`, [A.owner]);
-  await as(db, A.second);
-  await expectOk(db, '持ち主がいないまま消されたグループも、残った所属者が引き継げる', `select take_over_group($1)`, [A.g]);
-  const o = await one(db, `select role from group_memberships where group_id = $1 and user_id = $2`, [A.g, A.second]);
-  mark(o.role === 'owner', '引き継いだ人は持ち主になり、restore_group を呼べる立場になる');
+  mark(await count(db, `select count(*) from group_memberships where group_id = $1 and role = 'owner'`, [A.g]) === 0, '持ち主が消してから退会したグループは、持ち主0人のまま（誰も restore_group を呼べる立場にならない）');
+  mark(await count(db, `select count(*) from group_memberships where group_id = $1`, [A.g]) === 3, '残った所属者（見る人3人）の所属は残る');
   await as(db, null);
 }
 
@@ -840,12 +848,12 @@ console.log('— 22: 清算を解ける人（14版目・DEC-067 決定1。6〜13
   mark(await can(A.newbie) === false && await can(null) === false, '見る人・ログインしていない人は解けない');
   await db.query(`update group_plans set expires_at = now() - interval '1 day' where id = $1`, [A.plan]);
   mark(await can(A.owner) === true && await can(A.second) === false, 'サークルプランの有無は見ない（凍結。DEC-029 決定2 を初版で使わない）');
-  // 持ち主がいなくなった日: 誰も解けず、［引き継ぐ］で持ち主になった人が解く（DEC-067 決定5）
+  // 持ち主がいなくなった日: 誰も解けない。15版目（DEC-073）: 14版目の「［引き継ぐ］で持ち主になった人が解ける」は外した。読むだけのまま
   await db.query(`delete from group_memberships where group_id = $1 and user_id = $2`, [A.g, A.owner]);
   mark(await can(A.owner) === false && await can(A.second) === false && await can(A.newbie) === false, '持ち主が抜けた日: 誰も解けない（記録した人も）');
-  await as(db, A.newbie);
-  await db.query(`select take_over_group($1)`, [A.g]);
-  mark(await can(A.newbie) === true && await can(A.newbie, manual) === true && await can(A.second) === false, '［引き継ぐ］で持ち主になった人が解ける');
+  await db.query(`insert into group_memberships (group_id, user_id) values ($1, $2)`, [A.g, A.owner]);
+  mark(await can(A.owner) === false && await can(A.owner, manual) === false && await can(A.newbie) === false && await can(A.newbie, manual) === false,
+    '元の持ち主が見る人として戻っても、誰も解けない（読むだけのまま＝DEC-073 決定5・DEC-070 決定2 の注記）');
   await as(db, null);
 }
 
@@ -1180,7 +1188,9 @@ console.log('— 25b: 10版目のレビュー（search_path の空の RPC の中
   await expectOk(db, 'ほかのグループなら同じ表示名でよい', `insert into group_players (group_id, display_name, color) values ($1, 'A-P0', '#000')`, [G2]);
 }
 
-console.log('— 14版目のレビュー（C14-1・F14-1）: 持ち主が抜けて別の人が引き継いだ後、元の持ち主が見る人として戻ったときの卓 —');
+console.log('— 14版目のレビュー（C14-1・F14-1）: 持ち主が抜けた後、元の持ち主が見る人として戻ったときの卓（15版目・DEC-073 で引き継がない形に）—');
+// 15版目（DEC-073）: 14版目の「見る人が引き継ぐ」「新しい持ち主も前の人の卓には足さない」は、［引き継ぐ］が無くなったので外した。
+//   代わりに、ほかの見る人もその卓に足せない・グループは持ち主0人のまま、を見る。元の持ち主は戻っても後着の半荘を足せない、は残した
 {
   const db = await fresh();
   const A = await stage(db, 'A');
@@ -1192,16 +1202,13 @@ console.log('— 14版目のレビュー（C14-1・F14-1）: 持ち主が抜け�
   await as(db, null);
   await db.query(`delete from group_memberships where group_id = $1 and user_id = $2`, [A.g, A.owner]);
   mark((await one(db, `select status from live_tables where id = $1`, [lt])).status === 'ended', '持ち主が抜けたら卓は ended（DEC-061 決定3）');
-  await as(db, A.newbie);
-  await expectOk(db, '見る人が引き継ぐ', `select take_over_group($1)`, [A.g]);
-  await as(db, null);
   await db.query(`insert into group_memberships (group_id, user_id) values ($1, $2)`, [A.g, A.owner]);
-  mark(await count(db, `select count(*) from group_memberships where group_id = $1 and role = 'owner'`, [A.g]) === 1, '元の持ち主は見る人として戻れる（持ち主は1人のまま）');
+  mark(await count(db, `select count(*) from group_memberships where group_id = $1 and role = 'owner'`, [A.g]) === 0, '元の持ち主は見る人として戻れるが、持ち主は0人のまま（DEC-073 決定5）');
   await as(db, A.owner);
-  mark((await one(db, `select table_late_save_ok($1) as v`, [lt])).v === false, '見る人として戻った元の持ち主の、自分が開いた卓への後着の半荘は受けない（DEC-061 決定3・DEC-067 決定1）');
+  mark((await one(db, `select table_late_save_ok($1) as v`, [lt])).v === false, '見る人として戻った元の持ち主の、自分が開いた卓への後着の半荘は受けない（DEC-061 決定3・DEC-067 決定1・DEC-073 決定5）');
   mark((await one(db, `select table_continue_ok($1) as v`, [lt])).v === false, '見る人として戻った元の持ち主は、卓の続きも書けない');
   await as(db, A.newbie);
-  mark((await one(db, `select table_late_save_ok($1) as v`, [lt])).v === false, '新しい持ち主も、前の人の卓には足さない（開いた本人でない）');
+  mark((await one(db, `select table_late_save_ok($1) as v`, [lt])).v === false && (await one(db, `select table_continue_ok($1) as v`, [lt])).v === false, 'ほかの見る人も、その卓には足せない（開いた本人でも持ち主でもない）');
   await as(db, null);
 }
 
