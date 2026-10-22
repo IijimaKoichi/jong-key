@@ -31,6 +31,11 @@
 // 11版目（DEC-048〜051）: 表示名をグループで一意に。1グループ1日のトリガー・名前を消すトリガー・世代番号を外し、判定の補助 commentary_target_ok・commentary_prune を足した。
 //   can_press_table_commentary は猶予の後の取っておく間は偽。「25」を書き直した
 //   「25b」で、本文の RPC と同じ search_path の空の関数（t_sp_*。検証の補助）の中から文を足す・表示名を変える・所属を消すのを試す
+// 14版目（2026-10-22。DEC-066〜069）: 書き手は持ち主1人（持ち主1人の部分一意の索引 group_memberships_one_owner）。can_table は「持ち主かつ個人プラン」
+//   （お試し＝TBD-020 は関数の中にコメントだけ）。can_reopen は持ち主だけ。ゴミ箱は清算の前後にかかわらず deleted_at から30日（清算を解いた時刻の列を外した）。
+//   can_press_table_commentary は①開いた本人・③その日の顔ぶれだけ。サークルプランの分岐（can_table (b)(c)・②・取っておく間）は凍結（本文 §3e）。
+//   凍結した表（group_plans・circle_plan_reservations・group_plan_seats）は形が残るので、舞台に行を入れたまま形の場面（23・24）を残す。
+//   判定の場面のうちサークルの分だけを外し、外した理由を各所に書いた。assign_plan_seat・release_plan_seat の写しも凍結で外した
 import { readFileSync } from 'node:fs';
 const [pgliteUrl, draftPath] = process.argv.slice(2);
 const { PGlite } = await import(pgliteUrl);
@@ -48,18 +53,12 @@ const judgeFunctions = `
     select exists (select 1 from public.group_memberships m join public.groups gr on gr.id = m.group_id
                    where m.group_id = g and m.user_id = auth.uid() and m.role = 'owner' and gr.deleted_at is null)
   $f$;
+  -- 14版目（DEC-067 決定2・3）: 持ち主で、個人プランが期限内（またはお試し）。13版目までの (b)(c) は凍結（本文 §3e に元の式）
   create function private.can_table(g uuid) returns bool language sql stable security definer set search_path = '' as $f$
-    select exists (select 1 from public.group_memberships m join public.groups gr on gr.id = m.group_id
-                   where m.group_id = g and m.user_id = auth.uid() and gr.deleted_at is null) and (
+    select private.is_owner(g) and (
       exists (select 1 from public.user_entitlements e where e.user_id = auth.uid() and e.active and e.expires_at > now())
-      or exists (
-        select 1 from public.group_plans p
-        join lateral (select s.user_id, row_number() over (order by s.assigned_at, s.user_id) as rn
-                      from public.group_plan_seats s where s.plan_id = p.id) x on true
-        where p.group_id = g and greatest(p.expires_at, coalesce(p.grace_until, p.expires_at)) > now() and x.user_id = auth.uid() and x.rn <= p.seats)
-      or exists (select 1 from public.group_plans p left join public.groups pg on pg.id = p.group_id
-        where p.purchaser_user_id = auth.uid() and greatest(p.expires_at, coalesce(p.grace_until, p.expires_at)) > now()
-          and (p.group_id is null or pg.deleted_at is not null)))
+      -- お試し（TBD-020）: TBD-020 が決まったらここに足す（数え方の表も TBD-020 が決まってから）
+    )
   $f$;`;
 
 // 10〜11版目の判定の補助関数（本文 §3b の5〜7つ目・DEC-045・048・050）
@@ -67,19 +66,11 @@ const v10Functions = `
   create function private.can_press_table_commentary(hid uuid) returns bool language sql stable security definer set search_path = '' as $f$
     with x as (select s.group_id, s.id as sid, t.started_by from public.hanchans h join public.sessions s on s.id = h.session_id
                left join public.live_tables t on t.id = s.live_table_id where h.id = hid)
-    select coalesce((select private.is_member(x.group_id)
-      and not exists (select 1 from public.group_plans p where p.group_id = x.group_id and greatest(p.expires_at, coalesce(p.grace_until, p.expires_at)) <= now()
-        and greatest(p.expires_at, coalesce(p.grace_until, p.expires_at)) + interval '14 days' > now())  -- 取っておく間（HOLD_DAYS）は時刻で決める（F11-7）
-      and (
+    -- 14版目: ①その卓を開いた本人・③その日の顔ぶれ。②（サークルの持ち主と席の人）と取っておく間は凍結（DEC-066。本文 §3e に元の式）
+    select coalesce((select private.is_member(x.group_id) and (
       x.started_by = auth.uid()
-      or case when exists (select 1 from public.group_plans p where p.group_id = x.group_id and greatest(p.expires_at, coalesce(p.grace_until, p.expires_at)) > now())
-        then private.is_owner(x.group_id) or exists (
-          select 1 from public.group_plans p
-          join lateral (select s.user_id, row_number() over (order by s.assigned_at, s.user_id) as rn from public.group_plan_seats s where s.plan_id = p.id) y on true
-          where p.group_id = x.group_id and greatest(p.expires_at, coalesce(p.grace_until, p.expires_at)) > now() and y.user_id = auth.uid() and y.rn <= p.seats)
-        else exists (select 1 from public.session_players sp join public.group_players gp on gp.id = sp.player_id
-          where sp.session_id = x.sid and gp.linked_user_id = auth.uid())
-      end) from x), false)
+      or exists (select 1 from public.session_players sp join public.group_players gp on gp.id = sp.player_id
+                 where sp.session_id = x.sid and gp.linked_user_id = auth.uid())) from x), false)
   $f$;
   -- 12版目（DEC-052）: 対局日から30日の中・ゴミ箱でない。today は検証のため引数で受ける（本文は private.today_jst()）
   create function private.commentary_day_ok(sid uuid, today date) returns bool language sql stable security definer set search_path = '' as $f$
@@ -126,24 +117,14 @@ const v7Functions = `
         and ended <= received + interval '5 minutes'
       from public.sessions s where s.id = sid), false)
   $f$;
-  -- 清算を解けるか（DEC-029）: サークルプランが期限内なら持ち主だけ。そうでなければ記録した人。記録した人がいなければ持ち主
+  -- 清算を解けるか（14版目・DEC-067 決定1）: そのグループの持ち主だけ。記録した人かどうかは見ない。持ち主がいなければ誰も解けない（［引き継ぐ］の後に解く）
   create function private.can_reopen(sid uuid) returns bool language sql stable security definer set search_path = '' as $f$
-    with s as (
-      select s.group_id, case when s.live_table_id is null then s.created_by else t.started_by end as recorder
-      from public.sessions s left join public.live_tables t on t.id = s.live_table_id where s.id = sid)
-    select case
-      when exists (select 1 from public.group_plans p, s where p.group_id = s.group_id and greatest(p.expires_at, coalesce(p.grace_until, p.expires_at)) > now())
-        then private.is_owner((select group_id from s))
-      when exists (select 1 from s join public.group_memberships m on m.group_id = s.group_id and m.user_id = s.recorder)
-        then (select recorder from s) = auth.uid() and private.is_member((select group_id from s))
-      else private.is_owner((select group_id from s))
-    end
+    select coalesce((select private.is_owner(s.group_id) from public.sessions s where s.id = sid), false)
   $f$;
-  -- ゴミ箱の半荘を完全に消してよいか（DEC-028 決定3・DEC-032）: その日が清算されていない・greatest(deleted_at, reopened_at) から30日
+  -- ゴミ箱の半荘を完全に消してよいか（DEC-028 決定3・14版目 DEC-069）: 清算の前後にかかわらず deleted_at から30日
   create function private.hanchan_purge_due(hid uuid, at_now timestamptz) returns bool language sql stable as $f$
-    select exists (select 1 from public.hanchans h join public.sessions s on s.id = h.session_id
-      where h.id = hid and h.deleted_at is not null and s.closed_at is null
-        and at_now >= greatest(h.deleted_at, coalesce(s.reopened_at, h.deleted_at)) + interval '30 days')
+    select exists (select 1 from public.hanchans h
+      where h.id = hid and h.deleted_at is not null and at_now >= h.deleted_at + interval '30 days')
   $f$;
   -- 半荘の番号はサーバが付ける（F7-3）。ゴミ箱の半荘も番号を持ったまま
   create function private.next_idx(sid uuid) returns int language sql stable as $f$
@@ -218,34 +199,8 @@ async function fresh({ withReleaseTrigger = true, naiveRuleTrigger = false } = {
       end loop;
       delete from auth.users where id = u;
     end $f$;
-    -- 本文 §3b: assign_plan_seat / release_plan_seat（そのプランを買った人で今所属している人。買った人がいないプランは持ち主）
-    create function plan_manager_ok(pl uuid) returns bool language sql stable as $f$
-      select exists (select 1 from group_plans p join groups gr on gr.id = p.group_id
-        where p.id = pl and gr.deleted_at is null and (
-          (p.purchaser_user_id = auth.uid() and exists (select 1 from group_memberships m where m.group_id = p.group_id and m.user_id = auth.uid()))
-          or ((p.purchaser_user_id is null or not exists (select 1 from group_memberships m where m.group_id = p.group_id and m.user_id = p.purchaser_user_id))
-              and exists (select 1 from group_memberships m where m.group_id = p.group_id and m.user_id = auth.uid() and m.role = 'owner'))))
-    $f$;
-    create function assign_plan_seat(pl uuid, u uuid) returns void language plpgsql as $f$
-    declare g uuid;
-    begin
-      select group_id into g from group_plans where id = pl;
-      perform 1 from groups where id = g for update;
-      if not plan_manager_ok(pl) then raise exception 'not allowed to manage this plan'; end if;
-      if not exists (select 1 from group_plans where id = pl and expires_at > now()) then raise exception 'plan expired'; end if;
-      if (select count(*) from group_plan_seats where plan_id = pl) >= (select seats from group_plans where id = pl) then
-        raise exception 'plan seats are full'; end if;
-      insert into group_plan_seats (plan_id, group_id, user_id, assigned_by) values (pl, g, u, auth.uid());
-    end $f$;
-    create function release_plan_seat(pl uuid, u uuid) returns void language plpgsql as $f$
-    declare g uuid;
-    begin
-      select group_id into g from group_plans where id = pl;
-      perform 1 from groups where id = g for update;
-      if not plan_manager_ok(pl) then raise exception 'not allowed to manage this plan'; end if;
-      delete from group_plan_seats where plan_id = pl and user_id = u;
-    end $f$;
-    -- 本文 §3b: open_live_table（有料の人だけ。opened_paid を付ける）と、続きを受けるかの判定
+    -- 14版目: assign_plan_seat / release_plan_seat（6〜13版目の写し）は凍結の RPC なので外した（DEC-066。本文 §3e）
+    -- 本文 §3b: open_live_table（can_table＝有料かお試しの持ち主だけ。opened_paid を付ける）と、続きを受けるかの判定
     create function open_live_table(g uuid, lt uuid) returns void language plpgsql as $f$
     begin
       perform 1 from groups where id = g for update;
@@ -432,6 +387,8 @@ console.log('— 19: 持ち主のいないグループを引き継ぐ（DEC-008 
   await as(db, A.newbie);
   await expectOk(db, '見る人が［引き継ぐ］を押すと持ち主になれる', `select take_over_group($1)`, [A.g]);
   mark(await isOwner(db, A.g, A.newbie), '引き継いだ人は持ち主');
+  // 14版目（DEC-067 決定5）: 持ち主1人の索引の下でも［引き継ぐ］は通り、持ち主は1人のまま
+  mark(await count(db, `select count(*) from group_memberships where group_id = $1 and role = 'owner'`, [A.g]) === 1, '持ち主1人の索引の下でも take_over_group は通り、持ち主は1人');
   await as(db, A.member);
   await expectFail(db, '持ち主がいるグループは、ほかの人が引き継げない（同時に押す場合は §5 の14。試していない）', 'group already has an owner', `select take_over_group($1)`, [A.g]);
   const B = await stage(db, 'B');
@@ -452,87 +409,75 @@ console.log('— 19: 持ち主のいないグループを引き継ぐ（DEC-008 
   await as(db, null);
 }
 
-console.log('— 20: 卓モードを使えるか（private.can_table。DEC-010・011。6版目）—');
+console.log('— 20: 卓モードを使えるか（private.can_table。6版目。14版目で DEC-067 の形に）—');
+// 14版目（DEC-067 決定2）: 卓モードは「持ち主かつ個人プラン（またはお試し＝TBD-020。検証では試せない）」。
+//   6〜13版目の「持ち主でない個人プランの人は使える」「サークルプランの枠の人は使える」は反転した。
+//   プランの枠を選ぶ場面（assign_plan_seat・release_plan_seat。6〜13版目の 468〜497 行）は、凍結の RPC なので判定の場面から外した（DEC-066）
+const paidOwner = async (db, u, days = 30) => db.query(`insert into user_entitlements (user_id, active, expires_at) values ($1, true, now() + make_interval(days => $2))
+  on conflict (user_id) do update set active = true, expires_at = excluded.expires_at`, [u, days]);
 {
   const db = await fresh();
   const A = await stage(db, 'A');
   const B = await stage(db, 'B');
   const ct = async (u, g = A.g) => { await as(db, u); return (await one(db, `select private.can_table($1) as v`, [g])).v; };
-  mark(await ct(A.second), '個人プランの人は卓モードを使える（持ち主でなくてよい）');
-  mark(await ct(A.member), 'サークルプランの枠の人は卓モードを使える');
   mark(!(await ct(A.owner)), '持ち主でも、有料でなければ卓モードは使えない（手入力は無料でできる）');
+  mark(!(await ct(A.second)), '持ち主でない人は、個人プランを買っていてもこのグループで卓モードを使えない（DEC-067 決定2。6〜13版目の期待を反転）');
+  mark(!(await ct(A.member)), 'サークルプランの枠の人も使えない（can_table の (b) は凍結。6〜13版目の期待を反転）');
   mark(!(await ct(A.newbie)), '見る人（無料）は卓モードを使えない');
-  mark(!(await ct(A.member, B.g)), 'A のプランの枠の人は、所属していない B では使えない');
-  await db.query(`insert into group_memberships (group_id, user_id) values ($1, $2)`, [B.g, A.member]);
-  mark(!(await ct(A.member, B.g)), 'A のプランの枠は B には効かない（B に所属しても B の枠ではない）');
-  // プランの枠を選べるのは買った人だけ・上限・外す（プランごと）
-  const extra = [];
-  for (let i = 0; i < 3; i++) { const u = await user(db); await db.query(`insert into group_memberships (group_id, user_id) values ($1, $2)`, [A.g, u]); extra.push(u); }
-  await as(db, A.second);
-  await expectFail(db, 'プランを買っていない人は枠を選べない', 'not allowed to manage this plan', `select assign_plan_seat($1, $2)`, [A.plan, extra[0]]);
-  await as(db, A.owner);
-  await expectOk(db, '買った人は枠を選べる（2人目）', `select assign_plan_seat($1, $2)`, [A.plan, extra[0]]);
-  await expectOk(db, '買った人は枠を選べる（3人目）', `select assign_plan_seat($1, $2)`, [A.plan, extra[1]]);
-  await expectFail(db, '席数（3）が埋まったら4人目は選べない', 'plan seats are full', `select assign_plan_seat($1, $2)`, [A.plan, extra[2]]);
-  await expectOk(db, '席が埋まっていても、買った人は1人ずつ外せる', `select release_plan_seat($1, $2)`, [A.plan, extra[1]]);
-  mark(!(await ct(extra[1])), '外された人は使えない');
-  // F6-4: 切れたプランの枠は、別のプランの席を塞がない
-  await db.query(`update group_plans set expires_at = now() - interval '1 day' where id = $1`, [A.plan]);
-  // 9版目: 1グループに結ばれている行は1つ。切れた行は枠を空ける仕事が未結び（expired）へ戻してから、次の人が結ぶ
-  await db.query(`delete from group_plan_seats where plan_id = $1`, [A.plan]);
-  await db.query(`update group_plans set group_id = null, bound_at = null, last_group_id = $2, unbound_reason = 'expired' where id = $1`, [A.plan, A.g]);
-  const y = extra[2];
-  await db.query(`insert into user_entitlements (user_id, active, expires_at) values ($1, false, now())`, [y]);
-  const plan2 = (await one(db, `insert into group_plans (purchaser_rc_id, product_id, member_limit, store, bound_at, store_subscription_id, group_id, purchaser_user_id, seats, expires_at) values (t_rc($2), 'circle_2', 20, 'play_store', now(), 'A-sub2', $1, $2, 2, now() + interval '30 days') returning id`, [A.g, y])).id;
-  await as(db, y);
-  await expectOk(db, '新しいプラン（2席）を買った人は、切れたプランの枠の人数に関係なく選べる（1人目）', `select assign_plan_seat($1, $2)`, [plan2, extra[0]]);
-  await expectOk(db, '（2人目）', `select assign_plan_seat($1, $2)`, [plan2, A.newbie]);
-  mark((await ct(extra[0])) && (await ct(A.newbie)) && !(await ct(A.member)), '新しいプランの枠の人だけが使え、切れたプランの枠の人は使えない');
-  // REV-PLAN-057: 買った人が抜けたら、持ち主が代わりに選べる。抜けた買った人は選べない
-  await db.query(`delete from group_memberships where group_id = $1 and user_id = $2`, [A.g, y]);
-  await as(db, y);
-  await expectFail(db, 'グループを抜けた買った人は、もう枠を選べない', 'not allowed to manage this plan', `select release_plan_seat($1, $2)`, [plan2, A.newbie]);
-  await as(db, A.owner);
-  await expectOk(db, '買った人がいないプランは、持ち主が代わりに枠を外せる', `select release_plan_seat($1, $2)`, [plan2, A.newbie]);
-  await expectOk(db, '持ち主が代わりに枠を選べる', `select assign_plan_seat($1, $2)`, [plan2, extra[1]]);
-  await as(db, A.newbie);
-  await expectFail(db, '見る人は代わりに選べない', 'not allowed to manage this plan', `select assign_plan_seat($1, $2)`, [plan2, A.newbie]);
-  await db.query(`update user_entitlements set active = false where user_id = $1`, [A.second]);
-  mark(!(await ct(A.second)), '個人プランが取り消されると使えない');
+  await paidOwner(db, A.owner);
+  mark(await ct(A.owner), '有料の持ち主は卓モードを使える（DEC-067 決定2）');
+  await db.query(`insert into group_memberships (group_id, user_id) values ($1, $2)`, [B.g, A.owner]);
+  mark(!(await ct(A.owner, B.g)), '有料の持ち主でも、見る人として入ったほかのグループでは使えない');
+  mark(!(await ct(A.second, B.g)), '所属していないグループでは使えない');
+  await db.query(`update user_entitlements set expires_at = now() - interval '1 second' where user_id = $1`, [A.owner]);
+  mark(!(await ct(A.owner)), '持ち主の個人プランの期限が切れると使えない');
+  await paidOwner(db, A.owner);
+  await db.query(`update user_entitlements set active = false where user_id = $1`, [A.owner]);
+  mark(!(await ct(A.owner)), '持ち主の個人プランが取り消されると使えない');
+  await paidOwner(db, A.owner);
+  await db.query(`update groups set deleted_at = now() where id = $1`, [A.g]);
+  mark(!(await ct(A.owner)), '消されたグループでは有料の持ち主でも使えない');
   await as(db, null);
 }
 {
-  // DEC-011 決定4: 卓の途中で課金が切れても、その卓は終わりまで打てる。新しい卓は開けない
+  // DEC-011 決定4: 卓の途中で課金が切れても、その卓は終わりまで打てる。新しい卓は開けない（14版目: 開けるのは有料の持ち主）
   const db = await fresh();
   const A = await stage(db, 'A');
   const lt = '00000000-0000-0000-0000-0000000000a1';
   await as(db, A.newbie);
   await expectFail(db, '無料の人は卓モードの卓を開けない', 'table mode requires a paid plan', `select open_live_table($1, $2)`, [A.g, '00000000-0000-0000-0000-0000000000a0']);
   await as(db, A.second);
-  await expectOk(db, '有料の人は卓を開ける', `select open_live_table($1, $2)`, [A.g, lt]);
+  await expectFail(db, '持ち主でない有料の人は卓を開けない（DEC-067 決定2）', 'table mode requires a paid plan', `select open_live_table($1, $2)`, [A.g, '00000000-0000-0000-0000-0000000000a3']);
+  await as(db, A.owner);
+  await expectFail(db, '無料の持ち主は卓を開けない', 'table mode requires a paid plan', `select open_live_table($1, $2)`, [A.g, '00000000-0000-0000-0000-0000000000a4']);
+  await paidOwner(db, A.owner);
+  await expectOk(db, '有料の持ち主は卓を開ける', `select open_live_table($1, $2)`, [A.g, lt]);
   mark((await one(db, `select opened_paid from live_tables where id = $1`, [lt])).opened_paid === true, '開いた卓には opened_paid が付いている（F6-9）');
-  await db.query(`update user_entitlements set expires_at = now() - interval '1 day' where user_id = $1`, [A.second]);
+  await db.query(`update user_entitlements set expires_at = now() - interval '1 day' where user_id = $1`, [A.owner]);
   mark((await one(db, `select table_continue_ok($1) as v`, [lt])).v, '途中で課金が切れても、開いた本人はその卓を続けられる');
   await expectFail(db, '課金が切れた後は、新しい卓を開けない', 'table mode requires a paid plan', `select open_live_table($1, $2)`, [A.g, '00000000-0000-0000-0000-0000000000a2']);
-  await as(db, A.member);
-  mark(!(await one(db, `select table_continue_ok($1) as v`, [lt])).v, '別の有料の人でも、ほかの人が開いた卓の続きは書けない（開いた本人だけ。REV-PLAN-053）');
-  await db.query(`delete from group_memberships where group_id = $1 and user_id = $2`, [A.g, A.second]);
   await as(db, A.second);
+  mark(!(await one(db, `select table_continue_ok($1) as v`, [lt])).v, '有料の人でも、ほかの人が開いた卓の続きは書けない（開いた本人だけ。REV-PLAN-053）');
+  await db.query(`delete from group_memberships where group_id = $1 and user_id = $2`, [A.g, A.owner]);
+  await as(db, A.owner);
   mark(!(await one(db, `select table_continue_ok($1) as v`, [lt])).v, '開いた本人でも、グループを抜けたら続きは書けない（REV-PLAN-059）');
   await as(db, null);
 }
 {
-  // F6-5: 通信断で開いた卓（行が無い）の最初の半荘。その時点で有料なら opened_paid で作り、その後切れても続けられる
+  // F6-5: 通信断で開いた卓（行が無い）の最初の半荘。その時点で can_table が真なら opened_paid で作り、その後切れても続けられる
   const db = await fresh();
   const A = await stage(db, 'A');
   const lt = '00000000-0000-0000-0000-0000000000b1';
   await as(db, A.newbie);
   await expectFail(db, '通信断で開いた卓でも、最初の半荘の時点で無料なら受けない', 'table mode requires a paid plan', `select first_offline_table_save($1, $2)`, [A.g, lt]);
-  await as(db, A.member);
-  await expectOk(db, '最初の半荘の時点で有料なら、卓の行を作る', `select first_offline_table_save($1, $2)`, [A.g, lt]);
+  await as(db, A.second);
+  await expectFail(db, '通信断で開いた卓でも、持ち主でない有料の人の分は受けない（DEC-067 決定2）', 'table mode requires a paid plan', `select first_offline_table_save($1, $2)`, [A.g, lt]);
+  await paidOwner(db, A.owner);
+  await as(db, A.owner);
+  await expectOk(db, '最初の半荘の時点で有料の持ち主なら、卓の行を作る', `select first_offline_table_save($1, $2)`, [A.g, lt]);
   mark((await one(db, `select opened_paid, started_by from live_tables where id = $1`, [lt])).opened_paid === true, '通信断の卓にも opened_paid が付く');
-  await db.query(`update group_plans set expires_at = now() - interval '1 day' where group_id = $1`, [A.g]);
-  mark((await one(db, `select table_continue_ok($1) as v`, [lt])).v, 'その後プランが切れても、開いた本人はその卓を続けられる');
+  await db.query(`update user_entitlements set expires_at = now() - interval '1 day' where user_id = $1`, [A.owner]);
+  mark((await one(db, `select table_continue_ok($1) as v`, [lt])).v, 'その後持ち主の個人プランが切れても、開いた本人はその卓を続けられる');
   await db.query(`update groups set deleted_at = now() where id = $1`, [A.g]);
   mark(!(await one(db, `select table_continue_ok($1) as v`, [lt])).v, 'グループが消されたら、続きは書けない（REV-PLAN-059）');
   await as(db, null);
@@ -597,8 +542,13 @@ console.log('— 16: 2つの役割（private.is_member・private.is_owner。DEC-
   mark((await isMember(db, A.g, A.newbie)) && !(await isOwner(db, A.g, A.newbie)), '招待で入った人は所属者だが持ち主ではない（見る人）');
   mark(!(await isMember(db, A.g, B.owner)) && !(await isOwner(db, A.g, B.owner)), '別のグループの持ち主は、A では所属者でも持ち主でもない');
   mark(!(await isMember(db, A.g, null)), 'ログインしていない（auth.uid() が NULL）なら所属者ではない');
-  await db.query(`update group_memberships set role = 'owner' where group_id = $1 and user_id = $2`, [A.g, A.second]);
-  mark(await isOwner(db, A.g, A.second), '任命された人も持ち主（持ち主は複数いてよい）');
+  // 14版目（DEC-066 決定2・DEC-067 決定1・4）: 6〜13版目の「任命された人も持ち主（持ち主は複数いてよい）」を反転。持ち主は1グループ1人で、2人目は索引で止まる
+  await expectFail(db, '持ち主は1グループ1人（2人目を持ち主にすると部分一意の索引で止まる）', 'group_memberships_one_owner',
+    `update group_memberships set role = 'owner' where group_id = $1 and user_id = $2`, [A.g, A.second]);
+  await expectFail(db, '持ち主として2人目を新しく入れても止まる', 'group_memberships_one_owner',
+    `insert into group_memberships (group_id, user_id, role) values ($1, $2, 'owner')`, [A.g, B.owner]);
+  mark(!(await isOwner(db, A.g, A.second)) && await count(db, `select count(*) from group_memberships where group_id = $1 and role = 'owner'`, [A.g]) === 1, '止まった後も持ち主は1人のまま');
+  await expectOk(db, 'ほかのグループの持ち主は別に1人ずついてよい（索引はグループごと）', `insert into group_memberships (group_id, user_id) values ($1, $2)`, [B.g, A.owner]);
   await db.query(`update groups set deleted_at = now() where id = $1`, [A.g]);
   mark(!(await isMember(db, A.g, A.owner)) && !(await isOwner(db, A.g, A.owner)), '消されたグループでは、所属していても所属者・持ち主にならない（書けない・見えない）');
   await as(db, null);
@@ -732,8 +682,11 @@ console.log('— 22: 7版目の CHECK（DEC-024・027・028・F7-12）—');
   await expectOk(db, '手で清算（時刻・種類・押した人）は通る', `update sessions set closed_at = now(), closed_kind = 'manual', closed_by = $2 where id = $1`, [A.s, A.owner]);
   await expectFail(db, '清算を解くときに押した人を残すと止まる（解いたら外す）', 'sessions_check',
     `update sessions set closed_at = null, closed_kind = null where id = $1`, [A.s]);
-  await expectOk(db, '清算を解く（3つとも外し、reopened_at を付ける）は通る',
-    `update sessions set closed_at = null, closed_kind = null, closed_by = null, reopened_at = now() where id = $1`, [A.s]);
+  // 14版目（DEC-069）: 清算を解いた時刻の列は外したので、解くのは3つを外すだけ
+  await expectOk(db, '清算を解く（3つとも外す）は通る',
+    `update sessions set closed_at = null, closed_kind = null, closed_by = null where id = $1`, [A.s]);
+  mark(await count(db, `select count(*) from information_schema.columns where table_name = 'sessions' and column_name = 'reopened_at'`) === 0,
+    '14版目の DDL に清算を解いた時刻の列は無い（DEC-069。この DDL で全部の場面を流す）');
   await expectFail(db, '自動清算に押した人を付けると止まる', 'sessions_check1',
     `update sessions set closed_at = now(), closed_kind = 'auto', closed_by = $2 where id = $1`, [A.s, A.owner]);
   await expectFail(db, '日: 消した人だけ付けて消した時刻を付けないと止まる', 'sessions_check2', `update sessions set deleted_by = $2 where id = $1`, [A.s, A.owner]);
@@ -761,7 +714,9 @@ console.log('— 22: 7版目の列も退会で NULL（F7 の自己チェック #
   const db = await fresh();
   const A = await stage(db, 'A');
   const x = await user(db);
-  await db.query(`insert into group_memberships (group_id, user_id, role) values ($1, $2, 'owner')`, [A.g, x]);
+  // 14版目: A には持ち主がいる（持ち主1人の索引で2人目は止まる）ので、x は別のグループ X の持ち主にする（下の更新は直接の UPDATE なので所属は要らない）
+  const X = (await one(db, `insert into groups (name, created_by) values ('X', $1) returning id`, [x])).id;
+  await db.query(`insert into group_memberships (group_id, user_id, role) values ($1, $2, 'owner')`, [X, x]);
   await db.query(`update sessions set closed_at = now(), closed_kind = 'manual', closed_by = $2 where id = $1`, [A.s, x]);
   await db.query(`update hanchans set deleted_at = now(), deleted_by = $2 where id = $1`, [A.h, x]);
   await db.query(`insert into session_events (session_id, group_id, kind, actor_user_id) values ($1, $2, 'closed', $3)`, [A.s, A.g, x]);
@@ -837,7 +792,7 @@ console.log('— 22: 進行中の卓がある日の自動清算（DEC-058）—'
   mark((await one(db, `select table_late_save_ok($1) as v`, [A.lt])).v === false, '開いた本人でない人の半荘は、卓が終わった後も受けない');
   await as(db, null);
   // FT5-16 (d)・CT5-6: 清算を解いた日は、卓が ended なら6時間で再び清算する
-  await db.query(`update sessions set closed_at = null, closed_kind = null, reopened_at = '2026-10-22T08:00:00+09:00', last_saved_at = '2026-10-22T08:00:00+09:00' where id = $1`, [A.s]);
+  await db.query(`update sessions set closed_at = null, closed_kind = null, last_saved_at = '2026-10-22T08:00:00+09:00' where id = $1`, [A.s]);  // 14版目: 解いた時刻の列は外した（DEC-069）
   mark((await one(db, `select private.auto_close_due($1, '2026-10-22T14:00:00+09:00'::timestamptz) as v`, [A.s])).v === true, '清算を解いた日（卓は ended）は解いた時から6時間で再び清算する');
   const B = await stage(db, 'B');
   await db.query(`update sessions set played_on = '2026-10-19', last_saved_at = '2026-10-19T22:00:00+09:00' where id = $1`, [B.s]);
@@ -864,43 +819,50 @@ console.log('— 22: 清算の後に届いた半荘（DEC-030）—');
   mark(await ok('2026-10-20T09:00:00+09:00') === false, '清算の時刻ちょうどに打ち終えた半荘は受けない');
   mark(await ok('2026-10-20T08:00:00+09:00', '2026-10-20T07:00:00+09:00') === false, '受けた時刻より未来の打ち終えた時刻は受けない（端末の時計が進んでいる）');
   mark(await ok('2026-10-20T07:04:00+09:00', '2026-10-20T07:00:00+09:00') === true, '5分以内の進みは受ける');
-  await db.query(`update sessions set closed_at = null, closed_kind = null, reopened_at = '2026-10-20T10:00:00+09:00' where id = $1`, [A.s]);
+  await db.query(`update sessions set closed_at = null, closed_kind = null where id = $1`, [A.s]);  // 14版目: 解いた時刻の列は外した（DEC-069）
   mark(await ok('2026-10-20T08:00:00+09:00') === false, '清算を解いている間は「後から届いた」にならない（普通の保存）');
   await db.query(`update sessions set closed_at = '2026-10-20T16:00:00+09:00', closed_kind = 'auto' where id = $1`, [A.s]);
   mark(await ok('2026-10-20T11:00:00+09:00') === true, '解いてまた清算した日は、1回目と2回目の間に打った半荘も受ける（最後の清算で見る＝F7-7）');
 }
 
-console.log('— 22: 清算を解ける人（DEC-029）—');
+console.log('— 22: 清算を解ける人（14版目・DEC-067 決定1。6〜13版目の DEC-029 の場面は書き直した）—');
 {
+  // 14版目: 清算を解けるのはそのグループの持ち主1人。記録した人かどうか・サークルプランの有無（凍結）は見ない
   const db = await fresh();
-  const A = await stage(db, 'A');  // 舞台のサークルプランは期限内。卓の日（live_table_id あり）・卓を開いたのは owner
+  const A = await stage(db, 'A');  // 卓の日（live_table_id あり）。舞台のサークルプランは期限内のまま（凍結。判定に効かない）
   const can = async (u, sid = A.s) => { await as(db, u); return (await one(db, `select private.can_reopen($1) as v`, [sid])).v; };
-  // 卓の日の開いた人を member（持ち主でない有料の人）にする
-  await db.query(`update live_tables set started_by = $2 where id = $1`, [A.lt, A.member]);
-  mark(await can(A.owner) === true && await can(A.member) === false, 'サークルプランが期限内: 持ち主は解ける・卓を開いた人（持ち主でない）は解けない');
-  await db.query(`update group_plans set expires_at = now() - interval '1 day' where id = $1`, [A.plan]);
-  mark(await can(A.member) === true && await can(A.owner) === false && await can(A.newbie) === false,
-    'プランが無い: 卓を開いた人だけが解ける（持ち主・ほかの人は解けない）');
+  mark(await can(A.owner) === true, '持ち主は解ける（卓の日）');
+  await db.query(`update live_tables set started_by = $2 where id = $1`, [A.lt, A.second]);
+  mark(await can(A.second) === false && await can(A.owner) === true, '卓を開いた人（記録した人）でも、持ち主でなければ解けない');
   const manual = (await one(db, `insert into sessions (group_id, played_on, rule_version_id, created_by) values ($1, current_date, $2, $3) returning id`, [A.g, A.rv, A.second])).id;
-  mark(await can(A.second, manual) === true && await can(A.owner, manual) === false, '手入力の日: その日を作った人が解ける（持ち主でなくなっていても）');
-  await db.query(`delete from group_memberships where group_id = $1 and user_id = $2`, [A.g, A.second]);
-  mark(await can(A.second, manual) === false && await can(A.owner, manual) === true, '作った人が抜けた日: 持ち主が代わりに解ける・抜けた人は解けない');
-  await as(db, A.owner);
-  await db.query(`select delete_account($1)`, [A.member]);
-  mark(await can(A.newbie) === false && await can(A.owner) === true, '卓を開いた人が退会した日（started_by が NULL）: 持ち主が解ける');
+  mark(await can(A.second, manual) === false && await can(A.owner, manual) === true, '手入力の日: その日を作った人でも、持ち主でなければ解けない。持ち主は解ける');
+  mark(await can(A.newbie) === false && await can(null) === false, '見る人・ログインしていない人は解けない');
+  await db.query(`update group_plans set expires_at = now() - interval '1 day' where id = $1`, [A.plan]);
+  mark(await can(A.owner) === true && await can(A.second) === false, 'サークルプランの有無は見ない（凍結。DEC-029 決定2 を初版で使わない）');
+  // 持ち主がいなくなった日: 誰も解けず、［引き継ぐ］で持ち主になった人が解く（DEC-067 決定5）
+  await db.query(`delete from group_memberships where group_id = $1 and user_id = $2`, [A.g, A.owner]);
+  mark(await can(A.owner) === false && await can(A.second) === false && await can(A.newbie) === false, '持ち主が抜けた日: 誰も解けない（記録した人も）');
+  await as(db, A.newbie);
+  await db.query(`select take_over_group($1)`, [A.g]);
+  mark(await can(A.newbie) === true && await can(A.newbie, manual) === true && await can(A.second) === false, '［引き継ぐ］で持ち主になった人が解ける');
+  await as(db, null);
 }
 
-console.log('— 22: ゴミ箱と30日（DEC-028 決定3・DEC-032）—');
+console.log('— 22: ゴミ箱と30日（DEC-028 決定3・14版目 DEC-069。6〜13版目の DEC-032 の場面は書き直した）—');
 {
+  // 14版目（DEC-069）: 清算の前後にかかわらず deleted_at から30日。13版目までの「清算の間は時計を止め、解いた時から数え直す」はやめた
   const db = await fresh();
   const A = await stage(db, 'A');
   const due = async at => (await one(db, `select private.hanchan_purge_due($1, $2::timestamptz) as v`, [A.h, at])).v;
   await db.query(`update hanchans set deleted_at = '2026-10-01T00:00:00+09:00', deleted_by = $2 where id = $1`, [A.h, A.owner]);
   mark(await due('2026-10-30T23:59:00+09:00') === false && await due('2026-10-31T00:00:00+09:00') === true, '清算していない日: 消してから30日で完全に消してよい');
   await db.query(`update sessions set closed_at = '2026-10-02T09:00:00+09:00', closed_kind = 'auto' where id = $1`, [A.s]);
-  mark(await due('2026-12-31T00:00:00+09:00') === false, '清算された日の中のゴミ箱は、30日を過ぎても消さない（時計を止める＝DEC-032）');
-  await db.query(`update sessions set closed_at = null, closed_kind = null, reopened_at = '2026-12-31T00:00:00+09:00' where id = $1`, [A.s]);
-  mark(await due('2027-01-29T23:59:00+09:00') === false && await due('2027-01-30T00:00:00+09:00') === true, '清算を解いたら、その時から30日を数え直す');
+  mark(await due('2026-10-30T23:59:00+09:00') === false && await due('2026-10-31T00:00:00+09:00') === true,
+    '清算した日の中のゴミ箱も、消してから30日で完全に消してよい（時計を止めない＝DEC-069。13版目の期待を反転）');
+  await db.query(`update sessions set closed_at = null, closed_kind = null where id = $1`, [A.s]);
+  mark(await due('2026-10-31T00:00:00+09:00') === true, '清算を解いても数え直さない（消した時から30日のまま）');
+  await db.query(`update hanchans set deleted_at = null, deleted_by = null where id = $1`, [A.h]);
+  mark(await due('2027-01-01T00:00:00+09:00') === false, 'ゴミ箱から戻した半荘は消さない');
   mark((await one(db, `select private.next_idx($1) as v`, [A.s])).v === 2, '半荘の番号はサーバが付け、ゴミ箱の半荘の番号を使い回さない（F7-3）');
 }
 
@@ -947,14 +909,11 @@ console.log('— 23: 8版目の課金・予約・広告・実況の回数（DEC-
     `insert into group_plans (purchaser_rc_id, product_id, member_limit, unbound_reason, store, store_subscription_id, group_id, bound_at, purchaser_user_id, seats, expires_at) values (t_rc($1), 'circle_3', 20, 'never_bound', 'web', 'W-sub', null, null, $1, 3, now() + interval '30 days')`, [B.member]);
   await expectFail(db, '未結びのプランに枠は付けられない（(plan_id, group_id) の外部キー）', 'foreign key',
     `insert into group_plan_seats (plan_id, group_id, user_id, assigned_by) values ($1, $2, $3, $3)`, [unbound, B.g, buyer]);
-  // can_table (c)
-  const ct = async (u, g) => { await as(db, u); return (await one(db, `select private.can_table($1) as v`, [g])).v; };
-  mark(await ct(buyer, B.g), '未結びのプランを買った人は、所属しているグループで卓モードを使える（can_table の (c)）');
-  mark(!(await ct(buyer, A.g)), '所属していないグループでは使えない');
-  mark(!(await ct(B.newbie, B.g)), '買っていない見る人は使えない');
-  await db.query(`update group_plans set expires_at = now() - interval '1 second' where id = $1`, [unbound]);
-  mark(!(await ct(buyer, B.g)), '未結びのプランが切れたら使えない');
-  await db.query(`update group_plans set expires_at = now() + interval '30 days' where id = $1`, [unbound]);
+  // 14版目: can_table (c)（未結びのプランを買った人）の4場面は、(c) を凍結したので外した（DEC-066。本文 §3e）。表の形の場面は凍結の形として残す
+  // 14版目で足した確かめ: 未結びの期限内のプランを買った人でも、持ち主でも有料でもなければ卓モードは使えない（(c) が判定に残っていないこと）
+  await as(db, buyer);
+  mark(!(await one(db, `select private.can_table($1) as v`, [B.g])).v, '未結びのサークルプランを買った人も、このグループで卓モードを使えない（(c) は凍結）');
+  await as(db, null);
   await expectFail(db, '1グループに結ばれている行は1つ（B のプランがあるうちは2つ目を結べない。9版目のレビュー F9-7）', 'group_plans_one_per_group',
     `update group_plans set group_id = $1, bound_at = now(), unbound_reason = null where id = $2`, [B.g, unbound]);
   await db.query(`delete from group_plan_seats where plan_id = $1`, [B.plan]);
@@ -1032,7 +991,7 @@ console.log('— 24: 9版目のサークルプラン（1グループ1つ・課�
   const db = await fresh();
   const A = await stage(db, 'A');
   const B = await stage(db, 'B');
-  const ct = async (u, g) => { await as(db, u); return (await one(db, `select private.can_table($1) as v`, [g])).v; };
+  // 14版目: この節の判定の場面（can_table (b)(c)・DEC-029 の can_reopen）は凍結で外した（DEC-066・067。外した所に理由を書いた）。表の形の場面は残す
   // billing_customers
   const rcOwner = (await one(db, `select purchaser_rc_id from group_plans where id = $1`, [A.plan])).purchaser_rc_id;
   await expectFail(db, '買った人の行は1人1つ（同じ課金用の ID で2つ目は止まる）', 'group_plans_purchaser_rc_id_key',
@@ -1047,34 +1006,15 @@ console.log('— 24: 9版目のサークルプラン（1グループ1つ・課�
     `update group_plans set group_id = null, bound_at = null, unbound_reason = 'slot_taken' where id = $1`, [A.plan]);
   // 猶予
   await db.query(`update group_plans set expires_at = now() - interval '1 hour', grace_until = now() + interval '3 days' where id = $1`, [A.plan]);
-  mark(await ct(A.member, A.g), '支払いの猶予の間は、期限が過ぎても枠の人は卓モードを使える（DEC-041 決定2）');
+  // 14版目: 「猶予の間は枠の人は卓モードを使える」（can_table (b)）は凍結で外した（DEC-066）
   const live = async g => count(db, `select count(*) from group_plans where group_id = $1 and greatest(expires_at, coalesce(grace_until, expires_at)) > now()`, [g]);
   mark(await live(A.g) === 1, '1グループ1つの検査の補助: 猶予の間は「期限内のプランがある」（ほかの持ち主は予約できない）');
+  // 14版目: 猶予の間・後の can_reopen の2場面（DEC-029 決定1・2・C9-5）は外した。清算を解けるのは持ち主だけ（DEC-067 決定1。「22 清算を解ける人」で試す）
   await db.query(`update group_plans set grace_until = now() - interval '1 second' where id = $1`, [A.plan]);
-  const manual = (await one(db, `insert into sessions (group_id, live_table_id, played_on, rule_version_id, created_by) values ($1, null, current_date, $2, $3) returning id`, [A.g, A.rv, A.member])).id;
-  await db.query(`update group_plans set grace_until = now() + interval '3 days' where id = $1`, [A.plan]);
-  await as(db, A.member);
-  mark(!(await one(db, `select private.can_reopen($1) as v`, [manual])).v, '猶予の間も「サークルプランのグループ」＝記録した人でも持ち主でなければ清算を解けない（C9-5）');
-  await db.query(`update group_plans set grace_until = now() - interval '1 second' where id = $1`, [A.plan]);
-  await as(db, A.member);
-  mark((await one(db, `select private.can_reopen($1) as v`, [manual])).v, '猶予が過ぎたら記録した人が解ける（DEC-029 決定1）');
-  mark(!(await ct(A.member, A.g)) && await live(A.g) === 0, '猶予が過ぎたら卓モードは使えない（枠は猶予の後14日まで結ばれたまま＝DEC-043 決定3）');
+  mark(await live(A.g) === 0, '猶予が過ぎたら「期限内のプラン」は無い（1グループ1つの検査の補助の境界。卓モードの判定の場面は can_table (b) の凍結で外した）');
   mark(await count(db, `select count(*) from group_plans where group_id = $1`, [A.g]) === 1, '切れても枠を空ける仕事が戻すまで、行はグループに結ばれたまま（ほかの人は結べない）');
   await db.query(`update group_plans set expires_at = now() + interval '30 days', grace_until = null where id = $1`, [A.plan]);
-  // 段階を下げる
-  const extra = await user(db);
-  await db.query(`insert into group_memberships (group_id, user_id) values ($1, $2)`, [A.g, extra]);
-  await db.query(`insert into group_plan_seats (plan_id, group_id, user_id, assigned_by, assigned_at) values ($1, $2, $3, $4, now() + interval '1 minute')`, [A.plan, A.g, extra, A.owner]);
-  mark(await ct(extra, A.g), '3席のうち2人目は使える');
-  await db.query(`update group_plans set seats = 1, product_id = 'circle_1' where id = $1`, [A.plan]);
-  mark((await ct(A.member, A.g)) && !(await ct(extra, A.g)), '段階を下げて席が減ると、選ばれた順の新しい人から外れる（9版目の案）');
-  await db.query(`update group_plans set seats = 3, product_id = 'circle_3' where id = $1`, [A.plan]);
-  // 消されたグループ
-  await db.query(`update groups set deleted_at = now() where id = $1`, [A.g]);
-  await db.query(`insert into group_memberships (group_id, user_id) values ($1, $2)`, [B.g, A.owner]);
-  mark(await ct(A.owner, B.g), '結んだグループが消されている間、買った人はほかの所属グループで卓モードを使える（DEC-041 決定4）');
-  await db.query(`update groups set deleted_at = null where id = $1`, [A.g]);
-  mark(!(await ct(A.owner, B.g)), 'グループが戻されたら、プランは元のグループのもの（ほかのグループでは使えない）');
+  // 14版目: 「段階を下げる」（席の古い順・can_table (b)）の2場面と「消されたグループ」（can_table (c)）の2場面は凍結で外した（DEC-066。本文 §3e）
   // 課金用の ID は1人1つ
   await expectFail(db, '同じ人に2つ目の課金用の ID は作れない（billing_customers.user_id の一意）', 'billing_customers_user_id_key',
     `insert into billing_customers (rc_app_user_id, user_id) values ('rc-other', $1)`, [A.owner]);
@@ -1177,16 +1117,14 @@ console.log('— 25: 10〜11版目の実況（前回の日の分・清算して�
   await expectOk(db, '卓の日の試みは auto で取れる',
     `insert into ai_commentary_attempts (group_id, used_on, kind, hanchan_id, status, invoked) values ($1, current_date, 'table', $2, 'pending', 'auto')`, [A.g, A.h]);
   mark(await count(db, `select count(*) from ai_commentary_attempts where hanchan_id = $1`, [A.h]) === 2, '1半荘の試みは、状態を問わず行の数で数える（failed 1＋pending 1＝2行）');
-  // 押せる人: サークルプランのグループ（A。持ち主＝卓を開いた人・member＝席の人・second＝個人プランで顔ぶれ・newbie＝無料で枠なし）
-  mark(await cp(A.owner, A.h) && await cp(A.member, A.h), 'サークルのグループ: 持ち主と席の人は押せる（DEC-045 決定2）');
-  mark(!(await cp(A.second, A.h)) && !(await cp(A.newbie, A.h)), 'サークルのグループ: 席でない顔ぶれ（個人プランの人も）と枠の無い人は押せない');
-  mark(await cp(A.second, h2), 'サークルのグループでも、卓を開いた本人（個人プラン）は押せる（DEC-050 決定2）');
-  await db.query(`update group_plans set expires_at = now() - interval '1 hour', grace_until = now() + interval '3 days' where id = $1`, [A.plan]);
-  mark(await cp(A.owner, A.h) && !(await cp(A.second, A.h)), '支払いの猶予の間はサークルのグループのまま');
-  await db.query(`update group_plans set grace_until = now() - interval '1 second' where id = $1`, [A.plan]);
-  mark(!(await cp(A.owner, A.h)) && !(await cp(A.member, A.h)) && !(await cp(A.second, h2)), '猶予の後の取っておく間は、持ち主・席の人・卓を開いた人も押せない（DEC-050 決定3）');
-  await db.query(`update group_plans set grace_until = now() - interval '14 days 1 second', expires_at = now() - interval '20 days' where id = $1`, [A.plan]);
-  mark(await cp(A.second, A.h) && !(await cp(A.newbie, A.h)), '取っておく14日を過ぎたら、枠を空ける仕事が遅れて結ばれたままでも個人プランの卓の決まり（顔ぶれ）に戻る（F11-7）');
+  // 14版目: サークルのグループの押せる人（②・DEC-045 決定2・DEC-050 決定2）と取っておく間（DEC-050 決定3）の5場面は凍結で外した（DEC-066。本文 §3e）。
+  //   代わりに、結ばれたサークルプランがあっても（期限内・取っておく間とも）押せるのは①開いた本人と③その日の顔ぶれだけ、を確かめる
+  //   （A。持ち主＝卓を開いた人・member＝顔ぶれ・second＝顔ぶれ・newbie＝枠なし）
+  mark(await cp(A.owner, A.h) && await cp(A.member, A.h) && await cp(A.second, A.h) && !(await cp(A.newbie, A.h)),
+    '結ばれたサークルプランがあっても（凍結）、押せるのは開いた本人とその日の顔ぶれ。枠の無い人は押せない');
+  mark(await cp(A.second, h2), '卓を開いた本人は押せる（①）');
+  await db.query(`update group_plans set expires_at = now() - interval '1 hour', grace_until = now() - interval '1 second' where id = $1`, [A.plan]);
+  mark(await cp(A.owner, A.h) && await cp(A.second, A.h), '猶予の後の取っておく間でも押せる（取っておく間は凍結。13版目の期待を反転）');
   // 個人プランの卓（サークルプランの無いグループ。C を作る）
   const C = await stage(db, 'C');
   await db.query(`delete from group_plan_seats where plan_id = $1`, [C.plan]);

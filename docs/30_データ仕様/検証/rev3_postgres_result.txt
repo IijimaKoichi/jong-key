@@ -17,12 +17,12 @@
 ✓ 最後の持ち主が退会しても、持ち主は自動で誰にも渡らない（DEC-008 決定4）
 ✓ グループと残りの所属者3人はそのまま
 — 15: 所属の削除・退会による後始末（RPC の経路は試していない。REV-PLAN-026）—
-✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"67d5917b-46e8-46cc-ab7d-c132083020b9"}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"d9f86506-72b6-4bf9-8603-949b69d46a66"}
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の承認者（持ち主）は残る
-✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の claim の行は残り、申請者はそのまま — {"claimant_user_id":"6ce8e4cd-2e73-4443-ad4d-c169f256383d"}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の claim の行は残り、申請者はそのまま — {"claimant_user_id":"f9b68b61-95c6-4e87-b672-9d8939216a65"}
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: 抜けた人は A の所属者ではない
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の所属は残る
-✓ 退会（delete_account）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"b8d06723-35cf-42a6-9463-18e6a98d7bf7"}
+✓ 退会（delete_account）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"bb85ce06-0e8c-4e88-8268-426d3e6cb48e"}
 ✓ 退会（delete_account）: A の claim の承認者（持ち主）は残る
 ✓ 退会（delete_account）: B の claim の行は残り、申請者は NULL — {"claimant_user_id":null}
 ✓ 退会（delete_account）: 抜けた人は A の所属者ではない
@@ -32,42 +32,36 @@
 ✓ グループは持ち主なしで残る
 ✓ 見る人が［引き継ぐ］を押すと持ち主になれる
 ✓ 引き継いだ人は持ち主
+✓ 持ち主1人の索引の下でも take_over_group は通り、持ち主は1人
 ✓ 持ち主がいるグループは、ほかの人が引き継げない（同時に押す場合は §5 の14。試していない） — 狙いどおり拒否: group already has an owner
 ✓ 所属していないグループは引き継げない — 狙いどおり拒否: not a member
 ✓ 持ち主がいないまま消されたグループも、残った所属者が引き継げる
 ✓ 引き継いだ人は持ち主になり、restore_group を呼べる立場になる
-— 20: 卓モードを使えるか（private.can_table。DEC-010・011。6版目）—
-✓ 個人プランの人は卓モードを使える（持ち主でなくてよい）
-✓ サークルプランの枠の人は卓モードを使える
+— 20: 卓モードを使えるか（private.can_table。6版目。14版目で DEC-067 の形に）—
 ✓ 持ち主でも、有料でなければ卓モードは使えない（手入力は無料でできる）
+✓ 持ち主でない人は、個人プランを買っていてもこのグループで卓モードを使えない（DEC-067 決定2。6〜13版目の期待を反転）
+✓ サークルプランの枠の人も使えない（can_table の (b) は凍結。6〜13版目の期待を反転）
 ✓ 見る人（無料）は卓モードを使えない
-✓ A のプランの枠の人は、所属していない B では使えない
-✓ A のプランの枠は B には効かない（B に所属しても B の枠ではない）
-✓ プランを買っていない人は枠を選べない — 狙いどおり拒否: not allowed to manage this plan
-✓ 買った人は枠を選べる（2人目）
-✓ 買った人は枠を選べる（3人目）
-✓ 席数（3）が埋まったら4人目は選べない — 狙いどおり拒否: plan seats are full
-✓ 席が埋まっていても、買った人は1人ずつ外せる
-✓ 外された人は使えない
-✓ 新しいプラン（2席）を買った人は、切れたプランの枠の人数に関係なく選べる（1人目）
-✓ （2人目）
-✓ 新しいプランの枠の人だけが使え、切れたプランの枠の人は使えない
-✓ グループを抜けた買った人は、もう枠を選べない — 狙いどおり拒否: not allowed to manage this plan
-✓ 買った人がいないプランは、持ち主が代わりに枠を外せる
-✓ 持ち主が代わりに枠を選べる
-✓ 見る人は代わりに選べない — 狙いどおり拒否: not allowed to manage this plan
-✓ 個人プランが取り消されると使えない
+✓ 有料の持ち主は卓モードを使える（DEC-067 決定2）
+✓ 有料の持ち主でも、見る人として入ったほかのグループでは使えない
+✓ 所属していないグループでは使えない
+✓ 持ち主の個人プランの期限が切れると使えない
+✓ 持ち主の個人プランが取り消されると使えない
+✓ 消されたグループでは有料の持ち主でも使えない
 ✓ 無料の人は卓モードの卓を開けない — 狙いどおり拒否: table mode requires a paid plan
-✓ 有料の人は卓を開ける
+✓ 持ち主でない有料の人は卓を開けない（DEC-067 決定2） — 狙いどおり拒否: table mode requires a paid plan
+✓ 無料の持ち主は卓を開けない — 狙いどおり拒否: table mode requires a paid plan
+✓ 有料の持ち主は卓を開ける
 ✓ 開いた卓には opened_paid が付いている（F6-9）
 ✓ 途中で課金が切れても、開いた本人はその卓を続けられる
 ✓ 課金が切れた後は、新しい卓を開けない — 狙いどおり拒否: table mode requires a paid plan
-✓ 別の有料の人でも、ほかの人が開いた卓の続きは書けない（開いた本人だけ。REV-PLAN-053）
+✓ 有料の人でも、ほかの人が開いた卓の続きは書けない（開いた本人だけ。REV-PLAN-053）
 ✓ 開いた本人でも、グループを抜けたら続きは書けない（REV-PLAN-059）
 ✓ 通信断で開いた卓でも、最初の半荘の時点で無料なら受けない — 狙いどおり拒否: table mode requires a paid plan
-✓ 最初の半荘の時点で有料なら、卓の行を作る
+✓ 通信断で開いた卓でも、持ち主でない有料の人の分は受けない（DEC-067 決定2） — 狙いどおり拒否: table mode requires a paid plan
+✓ 最初の半荘の時点で有料の持ち主なら、卓の行を作る
 ✓ 通信断の卓にも opened_paid が付く
-✓ その後プランが切れても、開いた本人はその卓を続けられる
+✓ その後持ち主の個人プランが切れても、開いた本人はその卓を続けられる
 ✓ グループが消されたら、続きは書けない（REV-PLAN-059）
 ✓ 個人プランの人が退会すると、その人の課金の状態の行は cascade で消える
 ✓ プランの枠の人が退会すると、その枠の行は cascade で消える
@@ -94,7 +88,10 @@
 ✓ 招待で入った人は所属者だが持ち主ではない（見る人）
 ✓ 別のグループの持ち主は、A では所属者でも持ち主でもない
 ✓ ログインしていない（auth.uid() が NULL）なら所属者ではない
-✓ 任命された人も持ち主（持ち主は複数いてよい）
+✓ 持ち主は1グループ1人（2人目を持ち主にすると部分一意の索引で止まる） — 狙いどおり拒否: duplicate key value violates unique constraint "group_memberships_one_owner"
+✓ 持ち主として2人目を新しく入れても止まる — 狙いどおり拒否: duplicate key value violates unique constraint "group_memberships_one_owner"
+✓ 止まった後も持ち主は1人のまま
+✓ ほかのグループの持ち主は別に1人ずついてよい（索引はグループごと）
 ✓ 消されたグループでは、所属していても所属者・持ち主にならない（書けない・見えない）
 — 16: 所属の表の RLS は security definer の判定で書く（自分を読むポリシーは止まる）—
 ✓ （再現）所属の表のポリシーが所属の表を呼び手の権限で読むと、止まる（infinite recursion） — infinite recursion detected in policy for relation "group_memberships"
@@ -116,7 +113,8 @@
 ✓ 清算の時刻だけ付けて種類を付けないと止まる — 狙いどおり拒否: new row for relation "sessions" violates check constraint "sessions_check"
 ✓ 手で清算（時刻・種類・押した人）は通る
 ✓ 清算を解くときに押した人を残すと止まる（解いたら外す） — 狙いどおり拒否: new row for relation "sessions" violates check constraint "sessions_check1"
-✓ 清算を解く（3つとも外し、reopened_at を付ける）は通る
+✓ 清算を解く（3つとも外す）は通る
+✓ 14版目の DDL に清算を解いた時刻の列は無い（DEC-069。この DDL で全部の場面を流す）
 ✓ 自動清算に押した人を付けると止まる — 狙いどおり拒否: new row for relation "sessions" violates check constraint "sessions_check1"
 ✓ 日: 消した人だけ付けて消した時刻を付けないと止まる — 狙いどおり拒否: new row for relation "sessions" violates check constraint "sessions_check2"
 ✓ 半荘: 消した人だけ付けて消した時刻を付けないと止まる — 狙いどおり拒否: new row for relation "hanchans" violates check constraint "hanchans_check"
@@ -174,16 +172,19 @@
 ✓ 5分以内の進みは受ける
 ✓ 清算を解いている間は「後から届いた」にならない（普通の保存）
 ✓ 解いてまた清算した日は、1回目と2回目の間に打った半荘も受ける（最後の清算で見る＝F7-7）
-— 22: 清算を解ける人（DEC-029）—
-✓ サークルプランが期限内: 持ち主は解ける・卓を開いた人（持ち主でない）は解けない
-✓ プランが無い: 卓を開いた人だけが解ける（持ち主・ほかの人は解けない）
-✓ 手入力の日: その日を作った人が解ける（持ち主でなくなっていても）
-✓ 作った人が抜けた日: 持ち主が代わりに解ける・抜けた人は解けない
-✓ 卓を開いた人が退会した日（started_by が NULL）: 持ち主が解ける
-— 22: ゴミ箱と30日（DEC-028 決定3・DEC-032）—
+— 22: 清算を解ける人（14版目・DEC-067 決定1。6〜13版目の DEC-029 の場面は書き直した）—
+✓ 持ち主は解ける（卓の日）
+✓ 卓を開いた人（記録した人）でも、持ち主でなければ解けない
+✓ 手入力の日: その日を作った人でも、持ち主でなければ解けない。持ち主は解ける
+✓ 見る人・ログインしていない人は解けない
+✓ サークルプランの有無は見ない（凍結。DEC-029 決定2 を初版で使わない）
+✓ 持ち主が抜けた日: 誰も解けない（記録した人も）
+✓ ［引き継ぐ］で持ち主になった人が解ける
+— 22: ゴミ箱と30日（DEC-028 決定3・14版目 DEC-069。6〜13版目の DEC-032 の場面は書き直した）—
 ✓ 清算していない日: 消してから30日で完全に消してよい
-✓ 清算された日の中のゴミ箱は、30日を過ぎても消さない（時計を止める＝DEC-032）
-✓ 清算を解いたら、その時から30日を数え直す
+✓ 清算した日の中のゴミ箱も、消してから30日で完全に消してよい（時計を止めない＝DEC-069。13版目の期待を反転）
+✓ 清算を解いても数え直さない（消した時から30日のまま）
+✓ ゴミ箱から戻した半荘は消さない
 ✓ 半荘の番号はサーバが付け、ゴミ箱の半荘の番号を使い回さない（F7-3）
 — 22: ゴミ箱の完全削除の順（§3 の連鎖の表）—
 ✓ 半荘を子より先に消すと外部キーで止まる — 狙いどおり拒否: update or delete on table "hanchans" violates foreign key constraint "hanchan_seats_hanchan_id_session_id_fkey" on table "hanchan_seats"
@@ -199,10 +200,7 @@
 ✓ グループに結んだのに bound_at が無いと CHECK で止まる — 狙いどおり拒否: new row for relation "group_plans" violates check constraint "group_plans_check"
 ✓ ストアは app_store・play_store だけ — 狙いどおり拒否: new row for relation "group_plans" violates check constraint "group_plans_store_check"
 ✓ 未結びのプランに枠は付けられない（(plan_id, group_id) の外部キー） — 狙いどおり拒否: insert or update on table "group_plan_seats" violates foreign key constraint "group_plan_seats_plan_id_group_id_fkey"
-✓ 未結びのプランを買った人は、所属しているグループで卓モードを使える（can_table の (c)）
-✓ 所属していないグループでは使えない
-✓ 買っていない見る人は使えない
-✓ 未結びのプランが切れたら使えない
+✓ 未結びのサークルプランを買った人も、このグループで卓モードを使えない（(c) は凍結）
 ✓ 1グループに結ばれている行は1つ（B のプランがあるうちは2つ目を結べない。9版目のレビュー F9-7） — 狙いどおり拒否: duplicate key value violates unique constraint "group_plans_one_per_group"
 ✓ 未結びのプランを後からグループに結べる（NULL → 値の1回）
 ✓ 結んだプランを別のグループへ付け替えると止まる（DEC-037 決定4） — 狙いどおり拒否: group_plans are bound once
@@ -246,16 +244,9 @@
 ✓ 結んだのに理由が残ると CHECK で止まる — 狙いどおり拒否: new row for relation "group_plans" violates check constraint "group_plans_check1"
 ✓ 結んだ値を別の値へ付け替えると止まる（DEC-041 決定3） — 狙いどおり拒否: group_plans are bound once
 ✓ 枠を消さずに未結びへ戻すと外部キーで止まる（先に枠を消す） — 狙いどおり拒否: update or delete on table "group_plans" violates foreign key constraint "group_plan_seats_plan_id_group_id_fkey" on table "group_plan_seats"
-✓ 支払いの猶予の間は、期限が過ぎても枠の人は卓モードを使える（DEC-041 決定2）
 ✓ 1グループ1つの検査の補助: 猶予の間は「期限内のプランがある」（ほかの持ち主は予約できない）
-✓ 猶予の間も「サークルプランのグループ」＝記録した人でも持ち主でなければ清算を解けない（C9-5）
-✓ 猶予が過ぎたら記録した人が解ける（DEC-029 決定1）
-✓ 猶予が過ぎたら卓モードは使えない（枠は猶予の後14日まで結ばれたまま＝DEC-043 決定3）
+✓ 猶予が過ぎたら「期限内のプラン」は無い（1グループ1つの検査の補助の境界。卓モードの判定の場面は can_table (b) の凍結で外した）
 ✓ 切れても枠を空ける仕事が戻すまで、行はグループに結ばれたまま（ほかの人は結べない）
-✓ 3席のうち2人目は使える
-✓ 段階を下げて席が減ると、選ばれた順の新しい人から外れる（9版目の案）
-✓ 結んだグループが消されている間、買った人はほかの所属グループで卓モードを使える（DEC-041 決定4）
-✓ グループが戻されたら、プランは元のグループのもの（ほかのグループでは使えない）
 ✓ 同じ人に2つ目の課金用の ID は作れない（billing_customers.user_id の一意） — 狙いどおり拒否: duplicate key value violates unique constraint "billing_customers_user_id_key"
 ✓ 枠を空ける仕事: 未結び（expired）へ戻し、前のグループを last_group_id に残す
 ✓ 買い直しで前のグループ（last_group_id）へ戻す（DEC-041 決定1）
@@ -292,12 +283,9 @@
 ✓ 手入力の試みに auto は無い（押したときだけ） — 狙いどおり拒否: new row for relation "ai_commentary_attempts" violates check constraint "ai_commentary_attempts_check2"
 ✓ 卓の日の試みは auto で取れる
 ✓ 1半荘の試みは、状態を問わず行の数で数える（failed 1＋pending 1＝2行）
-✓ サークルのグループ: 持ち主と席の人は押せる（DEC-045 決定2）
-✓ サークルのグループ: 席でない顔ぶれ（個人プランの人も）と枠の無い人は押せない
-✓ サークルのグループでも、卓を開いた本人（個人プラン）は押せる（DEC-050 決定2）
-✓ 支払いの猶予の間はサークルのグループのまま
-✓ 猶予の後の取っておく間は、持ち主・席の人・卓を開いた人も押せない（DEC-050 決定3）
-✓ 取っておく14日を過ぎたら、枠を空ける仕事が遅れて結ばれたままでも個人プランの卓の決まり（顔ぶれ）に戻る（F11-7）
+✓ 結ばれたサークルプランがあっても（凍結）、押せるのは開いた本人とその日の顔ぶれ。枠の無い人は押せない
+✓ 卓を開いた本人は押せる（①）
+✓ 猶予の後の取っておく間でも押せる（取っておく間は凍結。13版目の期待を反転）
 ✓ 個人プランの卓: 卓を開いた人とその日の顔ぶれ（無料の人も）は押せる（DEC-045 決定1）
 ✓ 個人プランの卓: 持ち主でも、その日に卓にいなければ押せない
 ✓ グループを抜けた顔ぶれは押せない
@@ -319,4 +307,4 @@
 ✓ search_path が空の関数の中から group_plans を直せる（付け替えないトリガーが通る）
 ✓ ほかのグループなら同じ表示名でよい
 
-298/298 が期待どおり
+286/286 が期待どおり
