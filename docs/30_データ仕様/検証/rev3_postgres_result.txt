@@ -17,12 +17,12 @@
 ✓ 最後の持ち主が退会しても、持ち主は自動で誰にも渡らない（DEC-008 決定4）
 ✓ グループと残りの所属者3人はそのまま
 — 15: 所属の削除・退会による後始末（RPC の経路は試していない。REV-PLAN-026）—
-✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"b6364cf8-033c-4cf6-9028-a4a45896e2a6"}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"c6a50f9a-fc91-4100-8e70-cadf68f2d02d"}
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の承認者（持ち主）は残る
-✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の claim の行は残り、申請者はそのまま — {"claimant_user_id":"f47eee65-70ae-4599-95f3-e393114b61cc"}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の claim の行は残り、申請者はそのまま — {"claimant_user_id":"bc7d83db-362b-4738-ab28-882f17f23493"}
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: 抜けた人は A の所属者ではない
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の所属は残る
-✓ 退会（delete_account）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"29caca13-dc3e-4ccd-8bb8-66ec8c057adb"}
+✓ 退会（delete_account）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"7e6309ba-47a7-46ef-bd53-1d1dd063dec0"}
 ✓ 退会（delete_account）: A の claim の承認者（持ち主）は残る
 ✓ 退会（delete_account）: B の claim の行は残り、申請者は NULL — {"claimant_user_id":null}
 ✓ 退会（delete_account）: 抜けた人は A の所属者ではない
@@ -444,5 +444,16 @@
 ✓ 半荘が届かないまま48時間盤面も届かない進行中の卓は終え、48時間の中なら終えない（F18-3）
 ✓ 終えた卓の盤面は7日で NULL にし、行は残す
 ✓ 記録（半荘）は運用の記録の掃除で消えない
+— 31: 19版目（DEC-078）: 持ち主になれるグループの数（無料3・個人プラン10）—
+✓ 無料でも3つまで作れる（見る人として入っているグループは数えない）
+✓ 無料で4つ目は作れない — 狙いどおり拒否: too many owned groups
+✓ 消したグループは数えないので、消すと作れる
+✓ 上限のときは、消したグループを戻せない（戻すと数に入る） — 狙いどおり拒否: too many owned groups
+✓ 個人プランなら上限が10になる（今9）
+✓ 個人プランなら消したグループを戻せる（10になる）
+✓ 個人プランでも11は持てない — 狙いどおり拒否: too many owned groups
+✓ 個人プランが切れても、今の10のグループはそのまま（DEC-078 決定4）
+✓ 切れた後は新しく作れない（上限は無料の3） — 狙いどおり拒否: too many owned groups
+✓ 無料で3つ持っていたら、バックアップから戻せない（戻したグループも数える） — 狙いどおり拒否: too many owned groups
 
-418/418 が期待どおり
+428/428 が期待どおり

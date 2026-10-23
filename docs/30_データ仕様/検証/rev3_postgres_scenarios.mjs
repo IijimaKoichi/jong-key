@@ -48,6 +48,8 @@
 //   「29」で試す（pgcrypto を読み込む・Vault は表で作り物にする）。commentary_day_ok に「戻した日でない」を足した
 // 18版目（2026-10-23。DEC-077）: 保存期間と定期の仕事。groups.deleted_reason・last_viewed_at・ownerless_at、所属のトリガーに読むだけの時刻と0人のときの消された状態、
 //   写しの group_idle_due・group_mark_idle・group_purge_due・touch_group・restore_group・retention_cleanup を「30」で試す
+// 19版目（2026-10-23。DEC-078）: 持ち主になれるグループの数（private.owned_groups_limit・owned_groups_count）。create_group の写しと、
+//   restore_group・restore_group_backup の上限の確かめ（人の鍵）を「31」で試す
 //   20 の「無料の持ち主は卓を開けない」の場面は、お試しを使い切った持ち主の場面に直した（使っていない無料の持ち主はお試しで開ける）
 import { readFileSync } from 'node:fs';
 const [pgliteUrl, draftPath] = process.argv.slice(2);
@@ -74,6 +76,14 @@ const judgeFunctions = `
   create function private.table_trial_hanchans() returns int language sql immutable as $f$ select 8 $f$;
   create function private.table_trial_left() returns int language sql stable security definer set search_path = '' as $f$
     select greatest(0, private.table_trial_hanchans() - (select count(*) from public.table_trial_uses u where u.user_id = auth.uid()))::int
+  $f$;
+  -- 19版目（DEC-078）: 持ち主になれるグループの数（無料3・個人プラン10）と、呼び手が持ち主の消されていないグループの数
+  create function private.owned_groups_limit() returns int language sql stable security definer set search_path = '' as $f$
+    select case when private.is_paid() then 10 else 3 end
+  $f$;
+  create function private.owned_groups_count() returns int language sql stable security definer set search_path = '' as $f$
+    select count(*)::int from public.group_memberships m join public.groups gr on gr.id = m.group_id
+      where m.user_id = auth.uid() and m.role = 'owner' and gr.deleted_at is null
   $f$;
   -- 14版目（DEC-067 決定2・3）: 持ち主で、個人プランが期限内かお試しが残っている（16版目）。13版目までの (b)(c) は凍結（本文 §3e に元の式）
   create function private.can_table(g uuid) returns bool language sql stable security definer set search_path = '' as $f$
@@ -1521,6 +1531,9 @@ const backupFunctions = `
       if ex.deleted_at is not null then raise exception 'restored group was deleted'; end if;
       return ex.id;
     end if;
+    -- 19版目（DEC-078）: 人の鍵を取ってから、持ち主のグループの数の上限を見る（戻したグループも数える）
+    perform pg_advisory_xact_lock(78, hashtext(auth.uid()::text));
+    if private.owned_groups_count() >= private.owned_groups_limit() then raise exception 'too many owned groups'; end if;
     -- DEC-076 決定8: 1人1日（日本時間）5回まで。失敗した回はロールバックで残らないので数えない
     if (select count(*) from public.groups where created_by = auth.uid() and restored_at is not null
           and (restored_at at time zone 'Asia/Tokyo')::date = (now() at time zone 'Asia/Tokyo')::date) >= private.restores_per_day() then
@@ -1698,6 +1711,7 @@ const exportAs = async (db, u, g) => { await as(db, u); return (await one(db, `s
   mark(!!(await restore(db, A.newbie, file)), '鍵を替えても、前の鍵の署名のファイルを戻せる（前の鍵を残す）');
   await as(db, null);
   await db.query(`delete from vault.decrypted_secrets where name = 'backup_signing_key:k1'`);
+  await paidOwner(db, A.newbie);  // 19版目（DEC-078）: newbie はここまでに3つ戻しているので、無料の上限より先に鍵の確かめを見るため個人プランにする
   await as(db, A.newbie);
   await expectFail(db, '前の鍵を消したら、その鍵のファイルは戻せない（鍵が漏れたとき）', 'unknown backup key', `select restore_group_backup($1, gen_random_uuid())`, [file]);
   await as(db, null);
@@ -1772,6 +1786,9 @@ const exportAs = async (db, u, g) => { await as(db, u); return (await one(db, `s
   await as(db, A.newbie);
   await expectFail(db, 'スコアの合計が0でない（丸め後の残差が残った）半荘があれば戻さない（C17-1）', 'backup gate failed: score', `select restore_group_backup($1, gen_random_uuid())`, [badScore]);
   // 1人1日5回まで（DEC-076 決定8）。g1 は消したが今日の1回に数える。失敗した回は数えない
+  //   19版目（DEC-078）: 無料は持ち主のグループが3つまでなので、この場面の newbie は個人プランにする
+  await as(db, null);
+  await paidOwner(db, A.newbie);
   let made = 1;
   for (let i = 0; i < 4; i++) { await restore(db, A.newbie, file); made++; }
   mark(made === 5, '同じ日に5回までは戻せる（失敗した回は数えない）');
@@ -1860,9 +1877,12 @@ const retentionFunctions = `
   -- 本文 §3b: restore_group（持ち主が消したグループだけ・90日の中）
   create function restore_group(g uuid) returns void language plpgsql security definer set search_path = '' as $f$
   begin
-    perform 1 from public.groups where id = g for update;
     if not exists (select 1 from public.group_memberships m where m.group_id = g and m.user_id = auth.uid() and m.role = 'owner') then
       raise exception 'only the owner can restore'; end if;
+    -- 19版目（DEC-078）: 戻すと持ち主のグループの数に入るので、人の鍵 → グループの行の順で取ってから見る
+    perform pg_advisory_xact_lock(78, hashtext(auth.uid()::text));
+    perform 1 from public.groups where id = g for update;
+    if private.owned_groups_count() >= private.owned_groups_limit() then raise exception 'too many owned groups'; end if;
     if not exists (select 1 from public.groups gr where gr.id = g and gr.deleted_reason = 'owner'
                    and gr.deleted_at + make_interval(days => private.group_purge_days()) > now()) then
       raise exception 'cannot restore'; end if;
@@ -2005,6 +2025,65 @@ const retentionFunctions = `
   const lt = await one(db, `select state, status from live_tables where id = $1`, [A.lt]);
   mark(lt.state === null && lt.status === 'ended', '終えた卓の盤面は7日で NULL にし、行は残す');
   mark(await count(db, `select count(*) from hanchans h join sessions s on s.id = h.session_id where s.group_id = $1`, [A.g]) === 1, '記録（半荘）は運用の記録の掃除で消えない');
+}
+
+console.log('— 31: 19版目（DEC-078）: 持ち主になれるグループの数（無料3・個人プラン10）—');
+// 試していないこと: 同時に2つ作る場面（人の鍵の働き。1接続）
+const createGroupFn = `
+  -- 本文 §3b: create_group の写し（数の上限と持ち主の所属まで。自分の枠・既定の版は省く）
+  create function create_group(nm text) returns uuid language plpgsql security definer set search_path = '' as $f$
+  declare g uuid;
+  begin
+    if auth.uid() is null then raise exception 'login required'; end if;
+    perform pg_advisory_xact_lock(78, hashtext(auth.uid()::text));
+    if private.owned_groups_count() >= private.owned_groups_limit() then raise exception 'too many owned groups'; end if;
+    insert into public.groups (name, created_by) values (nm, auth.uid()) returning id into g;
+    insert into public.group_memberships (group_id, user_id, role) values (g, auth.uid(), 'owner');
+    return g;
+  end $f$;`;
+{
+  const db = await fresh();
+  await db.exec(retentionFunctions);
+  await db.exec(createGroupFn);
+  const A = await stage(db, 'A');
+  const u = A.newbie;  // A には見る人として入っている
+  const mk = async (n) => { await as(db, u); return (await one(db, `select create_group($1) as v`, [n])).v; };
+  const gs = [];
+  for (let i = 0; i < 3; i++) gs.push(await mk('free' + i));
+  mark(gs.length === 3, '無料でも3つまで作れる（見る人として入っているグループは数えない）');
+  await as(db, u);
+  await expectFail(db, '無料で4つ目は作れない', 'too many owned groups', `select create_group('free3')`);
+  await as(db, null);
+  await db.query(`update groups set deleted_at = now(), deleted_reason = 'owner' where id = $1`, [gs[0]]);
+  mark(!!(await mk('after-delete')), '消したグループは数えないので、消すと作れる');
+  await as(db, u);
+  await expectFail(db, '上限のときは、消したグループを戻せない（戻すと数に入る）', 'too many owned groups', `select restore_group($1)`, [gs[0]]);
+  await as(db, null);
+  await paidOwner(db, u);
+  for (let i = 0; i < 6; i++) await mk('paid' + i);
+  await as(db, u);
+  mark((await one(db, `select private.owned_groups_count() as v`)).v === 9, '個人プランなら上限が10になる（今9）');
+  await expectOk(db, '個人プランなら消したグループを戻せる（10になる）', `select restore_group($1)`, [gs[0]]);
+  await expectFail(db, '個人プランでも11は持てない', 'too many owned groups', `select create_group('paid11')`);
+  await as(db, null);
+  await db.query(`update user_entitlements set expires_at = now() - interval '1 day' where user_id = $1`, [u]);
+  await as(db, u);
+  mark((await one(db, `select private.owned_groups_count() as v`)).v === 10, '個人プランが切れても、今の10のグループはそのまま（DEC-078 決定4）');
+  await expectFail(db, '切れた後は新しく作れない（上限は無料の3）', 'too many owned groups', `select create_group('lapsed')`);
+  await as(db, null);
+}
+{
+  // バックアップから戻すのも数える（DEC-078 決定2）
+  const db = await backupDb();
+  const A = await stage(db, 'A');
+  await scoreStage(db, A);
+  const file = await exportAs(db, A.owner, A.g);
+  await as(db, null);
+  for (let i = 0; i < 3; i++) await db.query(`insert into groups (id, name, created_by) values (gen_random_uuid(), $1, $2)`, ['own' + i, A.newbie])
+    .then(async () => db.query(`insert into group_memberships (group_id, user_id, role) select id, $1, 'owner' from groups where name = $2`, [A.newbie, 'own' + i]));
+  await as(db, A.newbie);
+  await expectFail(db, '無料で3つ持っていたら、バックアップから戻せない（戻したグループも数える）', 'too many owned groups', `select restore_group_backup($1, gen_random_uuid())`, [file]);
+  await as(db, null);
 }
 
 console.log(`\n${results.filter(Boolean).length}/${results.length} が期待どおり`);
