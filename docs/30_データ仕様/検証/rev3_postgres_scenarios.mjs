@@ -44,6 +44,8 @@
 //   判定 private.is_paid・table_trial_left・table_commentary_ok（本文 §3b）、写しの table_trial_on_save（save_hanchan の数えの部分）を足し、末尾の「28」で試す。
 //   16版目のレビュー（C16・F16）: 実況の対象を半荘ごとに保存のときに決める（hanchans.table_detail。卓の印は変えない）・鍵は2つの引数の形・上限は名前付き定数・
 //   再送とアカウントごとの場面を残りがある状態／持ち主のほかのグループで・通信断の最初の半荘を一続きで、に直した
+// 17版目（2026-10-23。DEC-064・076）: グループ丸ごとのバックアップ。写しの export_group_backup・restore_group_backup と鍵の関数（本文 §3f）を
+//   「29」で試す（pgcrypto を読み込む・Vault は表で作り物にする）。commentary_day_ok に「戻した日でない」を足した
 //   20 の「無料の持ち主は卓を開けない」の場面は、お試しを使い切った持ち主の場面に直した（使っていない無料の持ち主はお試しで開ける）
 import { readFileSync } from 'node:fs';
 const [pgliteUrl, draftPath] = process.argv.slice(2);
@@ -99,7 +101,8 @@ const v10Functions = `
   $f$;
   -- 12版目（DEC-052）: 対局日から30日の中・ゴミ箱でない。today は検証のため引数で受ける（本文は private.today_jst()）
   create function private.commentary_day_ok(sid uuid, today date) returns bool language sql stable security definer set search_path = '' as $f$
-    select coalesce((select s.deleted_at is null and s.played_on >= today - 30 from public.sessions s where s.id = sid), false)
+    -- 17版目（DEC-076 決定3）: バックアップから戻した日には作らない
+    select coalesce((select s.deleted_at is null and s.restored_at is null and s.played_on >= today - 30 from public.sessions s where s.id = sid), false)
   $f$;`;
 
 // 7版目の判定の補助関数（本文 §3d・§3b・DEC-029・030・032）。now は引数で受け、境界を試せるようにする
@@ -156,8 +159,11 @@ const v7Functions = `
     select coalesce(max(idx), 0) + 1 from public.hanchans where session_id = sid
   $f$;`;
 
-async function fresh({ withReleaseTrigger = true, naiveRuleTrigger = false } = {}) {
-  const db = new PGlite();
+async function fresh({ withReleaseTrigger = true, naiveRuleTrigger = false, crypto = false } = {}) {
+  // 17版目: バックアップの場面だけ pgcrypto を読み込む（HMAC-SHA256）
+  const db = crypto
+    ? new PGlite({ extensions: { pgcrypto: (await import(pgliteUrl.replace(/index\.js$/, 'contrib/pgcrypto.js'))).pgcrypto } })
+    : new PGlite();
   await db.exec(`create schema auth; create table auth.users (id uuid primary key default gen_random_uuid());
     create function auth.uid() returns uuid language sql stable as $f$ select nullif(current_setting('app.uid', true), '')::uuid $f$;`);
   const sql = readFileSync(draftPath, 'utf8').replace(/^```sql\n|```\n?$/gm, '');
@@ -1412,6 +1418,278 @@ const trialUsed = async (db, u) => count(db, `select count(*) from table_trial_u
     `insert into live_tables (id, group_id, status, opened_paid, trial, seq, rev, started_at, updated_at) values (gen_random_uuid(), $1, 'live', false, true, 1, 1, now(), now())`, [A.g]);
   await db.query(`select delete_account($1)`, [A.owner]);
   mark(await trialUsed(db, A.owner) === 0, '退会したら数えた行も消える（作り直したアカウントは8に戻る。割り切る＝DEC-075 決定5）');
+}
+
+console.log('— 29: 17版目（DEC-064・076）: グループ丸ごとのバックアップ（DB の関数で署名・新しいグループに戻す）—');
+// 試していないこと: Supabase の Vault（ここでは vault.decrypted_secrets を表で作り物にした）・PostgREST が受ける本文の大きさ・
+//   本当の大きさ（20MB の上限）での時間。署名は PGlite の pgcrypto（Node の createHmac と同じ値 [VERIFIED]）
+const backupFunctions = `
+  create schema if not exists extensions;
+  create extension if not exists pgcrypto schema extensions;
+  create schema if not exists vault;
+  create table vault.decrypted_secrets (name text primary key, decrypted_secret text not null);
+  -- 本文 §3f: 鍵を読むのはこの2つだけ（security definer）
+  create function private.backup_signing_key(kid text) returns bytea language sql stable security definer set search_path = '' as $f$
+    select decode(s.decrypted_secret, 'hex') from vault.decrypted_secrets s where s.name = 'backup_signing_key:' || kid
+  $f$;
+  create function private.backup_current_kid() returns text language sql stable security definer set search_path = '' as $f$
+    select s.decrypted_secret from vault.decrypted_secrets s where s.name = 'backup_signing_current_kid'
+  $f$;
+  create function private.backup_sig(kid text, ptxt text, k bytea) returns text language sql immutable set search_path = '' as $f$
+    select encode(extensions.hmac(convert_to('jong-key-group-backup.v1.' || kid || '.' || ptxt, 'UTF8'), k, 'sha256'), 'hex')
+  $f$;
+  -- 本文 §3b・§3f: export_group_backup。持ち主だけ・1つの問い合わせで組み立てる・ゴミ箱の半荘とゴミ箱の日を入れない
+  create function export_group_backup(g uuid) returns jsonb language plpgsql security definer set search_path = '' as $f$
+  declare p jsonb; ptxt text; kid text;
+  begin
+    if not private.is_owner(g) then raise exception 'only the owner can export'; end if;
+    select jsonb_build_object(
+      'exported_at', now(),
+      'group', jsonb_build_object('name', gr.name),
+      'players', coalesce((select jsonb_agg(jsonb_build_object('ref', gp.id, 'display_name', gp.display_name, 'color', gp.color, 'archived', gp.archived_at is not null) order by gp.id)
+                   from public.group_players gp where gp.group_id = g), '[]'),
+      'rules', coalesce((select jsonb_agg(jsonb_build_object('ref', rv.id, 'schema_version', rv.schema_version, 'snapshot', rv.snapshot, 'name', l.name, 'note', l.note) order by rv.id)
+                 from public.rule_versions rv left join public.rule_version_labels l on l.rule_version_id = rv.id
+                 where rv.id in (select s.rule_version_id from public.sessions s where s.group_id = g and s.deleted_at is null)
+                    or rv.id = gr.default_rule_version_id), '[]'),
+      'default_rule', gr.default_rule_version_id,
+      'sessions', coalesce((select jsonb_agg(jsonb_build_object(
+          'ref', s.id, 'played_on', s.played_on, 'table', s.live_table_id is not null, 'rule', s.rule_version_id, 'ended_at', s.ended_at,
+          'roster', (select jsonb_agg(jsonb_build_object('player', sp.player_id, 'no', sp.roster_no) order by sp.roster_no) from public.session_players sp where sp.session_id = s.id),
+          'hanchans', (select jsonb_agg(jsonb_build_object(
+              'idx', h.idx, 'source', h.source, 'calc_version', h.calc_version, 'started_at', h.started_at, 'ended_at', h.ended_at,
+              'seats', (select jsonb_agg(jsonb_build_object('seat', x.seat, 'player', x.player_id, 'raw_points', x.raw_points, 'rank', x.rank, 'score', x.score, 'points', x.points, 'box_under', x.box_under) order by x.seat)
+                        from public.hanchan_seats x where x.hanchan_id = h.id),
+              'awards', coalesce((select jsonb_agg(jsonb_build_object('seat', a.seat, 'kind', a.kind, 'unit', a.unit, 'amount', a.amount) order by a.seat, a.kind, a.unit)
+                        from public.hanchan_awards a where a.hanchan_id = h.id), '[]'),
+              'hands', coalesce((select jsonb_agg(jsonb_build_object('seq', hd.hand_seq, 'round_wind', hd.round_wind, 'hand_number', hd.hand_number, 'honba', hd.honba, 'kind', hd.kind,
+                          'abort_kind', hd.abort_kind, 'win_type', hd.win_type, 'loser_seat', hd.loser_seat,
+                          'players', coalesce((select jsonb_agg(jsonb_build_object('seat', hp.seat, 'riichi', hp.riichi, 'naki', hp.naki, 'tenpai', hp.tenpai, 'delta', hp.delta) order by hp.seat)
+                                     from public.hand_players hp where hp.hanchan_id = h.id and hp.hand_seq = hd.hand_seq), '[]'),
+                          'wins', coalesce((select jsonb_agg(jsonb_build_object('order', w.win_order, 'winner', w.winner_seat, 'points', w.win_points, 'score_id', w.score_id, 'pao', w.pao_seat) order by w.win_order)
+                                     from public.hand_wins w where w.hanchan_id = h.id and w.hand_seq = hd.hand_seq), '[]')) order by hd.hand_seq)
+                        from public.hands hd where hd.hanchan_id = h.id), '[]'),
+              'yakuman', coalesce((select jsonb_agg(jsonb_build_object('seat', y.seat, 'hand_seq', y.hand_seq, 'name', y.name, 'detail', y.detail) order by y.id)
+                        from public.hanchan_yakuman y where y.hanchan_id = h.id), '[]')) order by h.idx)
+            from public.hanchans h where h.session_id = s.id and h.deleted_at is null)) order by s.played_on, s.id)
+        from public.sessions s where s.group_id = g and s.deleted_at is null
+          and exists (select 1 from public.hanchans h2 where h2.session_id = s.id and h2.deleted_at is null)), '[]')
+    ) into p from public.groups gr where gr.id = g;
+    ptxt := p::text;
+    kid := private.backup_current_kid();
+    return jsonb_build_object('format', 'jong-key-group-backup', 'format_version', 1, 'kid', kid, 'payload', ptxt,
+      'sig', private.backup_sig(kid, ptxt, private.backup_signing_key(kid)));
+  end $f$;
+  -- 本文 §3f: restore_group_backup。署名をこの関数の中で確かめ、全部を1つのトランザクションで作る。ゲートに1つでも通らなければ全部作らない
+  create function restore_group_backup(f jsonb, req uuid) returns uuid language plpgsql security definer set search_path = '' as $f$
+  declare ptxt text; kid text; k bytea; p jsonb; g uuid; nid uuid; pm jsonb := '{}'; rm jsonb := '{}';
+          e jsonb; r jsonb; sj jsonb; hj jsonb; hd jsonb; sid uuid; lt uuid; hid uuid; n int; snap jsonb; ex record;
+          backup_max_bytes constant int := 20000000;
+  begin
+    if auth.uid() is null then raise exception 'login required'; end if;
+    select id, created_by into ex from public.groups where restore_request_id = req;
+    if found then
+      if ex.created_by = auth.uid() then return ex.id; end if;
+      raise exception 'restore request id is taken';
+    end if;
+    if f->>'format' is distinct from 'jong-key-group-backup' or f->>'format_version' is distinct from '1' then raise exception 'unknown backup format'; end if;
+    kid := f->>'kid'; ptxt := f->>'payload';
+    if ptxt is null or octet_length(ptxt) > backup_max_bytes then raise exception 'backup too large or empty'; end if;
+    k := private.backup_signing_key(kid);
+    if k is null then raise exception 'unknown backup key'; end if;
+    if private.backup_sig(kid, ptxt, k) is distinct from f->>'sig' then raise exception 'backup signature mismatch'; end if;
+    p := ptxt::jsonb;
+    insert into public.groups (name, created_by, restored_at, restore_request_id) values (p->'group'->>'name', auth.uid(), now(), req) returning id into g;
+    insert into public.group_memberships (group_id, user_id, role) values (g, auth.uid(), 'owner');
+    for e in select * from jsonb_array_elements(p->'players') loop
+      insert into public.group_players (group_id, display_name, color, archived_at)
+        values (g, e->>'display_name', e->>'color', case when (e->>'archived')::bool then now() end) returning id into nid;
+      pm := pm || jsonb_build_object(e->>'ref', nid);
+    end loop;
+    for e in select * from jsonb_array_elements(p->'rules') loop
+      insert into public.rule_versions (group_id, schema_version, snapshot, created_by)
+        values (g, (e->>'schema_version')::int, e->'snapshot', auth.uid()) returning id into nid;
+      if e->>'name' is not null then insert into public.rule_version_labels (rule_version_id, name, note) values (nid, e->>'name', e->>'note'); end if;
+      rm := rm || jsonb_build_object(e->>'ref', nid);
+    end loop;
+    if p->>'default_rule' is not null then
+      update public.groups set default_rule_version_id = (rm->>(p->>'default_rule'))::uuid where id = g;
+    end if;
+    for sj in select * from jsonb_array_elements(p->'sessions') loop
+      lt := null;
+      if (sj->>'table')::bool then
+        lt := gen_random_uuid();
+        insert into public.live_tables (id, group_id, status, opened_paid, trial, seq, rev, started_at, updated_at)
+          values (lt, g, 'ended', false, false, 0, 0, coalesce((sj->'hanchans'->0->>'started_at')::timestamptz, (sj->'hanchans'->0->>'ended_at')::timestamptz), now());
+      end if;
+      insert into public.sessions (group_id, live_table_id, played_on, rule_version_id, ended_at, closed_at, closed_kind, restored_at, created_by)
+        values (g, lt, (sj->>'played_on')::date, (rm->>(sj->>'rule'))::uuid, (sj->>'ended_at')::timestamptz, now(), 'restored', now(), auth.uid()) returning id into sid;
+      select rv.snapshot into snap from public.rule_versions rv join public.sessions s on s.rule_version_id = rv.id where s.id = sid;
+      n := coalesce((snap->>'playerCount')::int, 4);
+      for r in select * from jsonb_array_elements(sj->'roster') loop
+        insert into public.session_players (session_id, group_id, player_id, roster_no) values (sid, g, (pm->>(r->>'player'))::uuid, (r->>'no')::int);
+      end loop;
+      for hj in select * from jsonb_array_elements(sj->'hanchans') loop
+        insert into public.hanchans (client_hanchan_id, session_id, idx, source, calc_version, started_at, ended_at, table_detail)
+          values (gen_random_uuid(), sid, (hj->>'idx')::int, hj->>'source', (hj->>'calc_version')::int, (hj->>'started_at')::timestamptz, (hj->>'ended_at')::timestamptz, false)
+          returning id into hid;
+        for r in select * from jsonb_array_elements(hj->'seats') loop
+          insert into public.hanchan_seats (hanchan_id, session_id, seat, player_id, raw_points, rank, score, points, box_under)
+            values (hid, sid, (r->>'seat')::int, (pm->>(r->>'player'))::uuid, (r->>'raw_points')::int, (r->>'rank')::int, (r->>'score')::numeric, (r->>'points')::int, (r->>'box_under')::bool);
+        end loop;
+        for r in select * from jsonb_array_elements(hj->'awards') loop
+          insert into public.hanchan_awards (hanchan_id, seat, kind, unit, amount) values (hid, (r->>'seat')::int, r->>'kind', r->>'unit', (r->>'amount')::numeric);
+        end loop;
+        for hd in select * from jsonb_array_elements(hj->'hands') loop
+          insert into public.hands (hanchan_id, hand_seq, round_wind, hand_number, honba, kind, abort_kind, win_type, loser_seat)
+            values (hid, (hd->>'seq')::int, hd->>'round_wind', (hd->>'hand_number')::int, (hd->>'honba')::int, hd->>'kind', hd->>'abort_kind', hd->>'win_type', (hd->>'loser_seat')::int);
+          for r in select * from jsonb_array_elements(hd->'players') loop
+            insert into public.hand_players (hanchan_id, hand_seq, seat, riichi, naki, tenpai, delta)
+              values (hid, (hd->>'seq')::int, (r->>'seat')::int, (r->>'riichi')::bool, (r->>'naki')::bool, (r->>'tenpai')::bool, (r->>'delta')::int);
+          end loop;
+          for r in select * from jsonb_array_elements(hd->'wins') loop
+            insert into public.hand_wins (hanchan_id, hand_seq, win_order, winner_seat, win_points, score_id, pao_seat)
+              values (hid, (hd->>'seq')::int, (r->>'order')::int, (r->>'winner')::int, (r->>'points')::int, r->>'score_id', (r->>'pao')::int);
+          end loop;
+        end loop;
+        for r in select * from jsonb_array_elements(hj->'yakuman') loop
+          insert into public.hanchan_yakuman (hanchan_id, seat, hand_seq, name, detail) values (hid, (r->>'seat')::int, (r->>'hand_seq')::int, r->>'name', r->>'detail');
+        end loop;
+        -- §3c のゲート（着席の数と席・素点の欠け・素点の合計〔版に持ち点があるとき〕・賞は (kind, unit) ごとに全席ありで合計0）
+        if (select count(*) <> n or count(distinct seat) <> n or min(seat) <> 0 or max(seat) <> n - 1 or count(raw_points) <> n
+            from public.hanchan_seats where hanchan_id = hid) then raise exception 'backup gate failed: seats'; end if;
+        if snap ? 'startPoints' and (select sum(raw_points) from public.hanchan_seats where hanchan_id = hid) <> (snap->>'startPoints')::int * n then
+          raise exception 'backup gate failed: raw points'; end if;
+        if exists (select 1 from public.hanchan_awards where hanchan_id = hid group by kind, unit having count(*) <> n or sum(amount) <> 0) then
+          raise exception 'backup gate failed: awards'; end if;
+      end loop;
+    end loop;
+    return g;
+  end $f$;`;
+async function backupDb() {
+  const db = await fresh({ crypto: true });
+  await db.exec(backupFunctions);
+  await db.query(`insert into vault.decrypted_secrets values ('backup_signing_key:k1', $1), ('backup_signing_current_kid', 'k1')`, ['11'.repeat(32)]);
+  return db;
+}
+// 舞台に足す: 手入力の日（ゴミ箱の半荘を1つ含む）とゴミ箱の日
+async function addManualDays(db, A) {
+  const mk = async (deleted) => {
+    const s = (await one(db, `insert into sessions (group_id, played_on, rule_version_id, created_by, deleted_at) values ($1, current_date - 1, $2, $3, $4) returning id`, [A.g, A.rv, A.owner, deleted ? new Date() : null])).id;
+    for (let i = 0; i < 4; i++) await db.query(`insert into session_players (session_id, group_id, player_id, roster_no) values ($1,$2,$3,$4)`, [s, A.g, A.pl[i], i]);
+    const hs = [];
+    for (let k = 1; k <= 2; k++) {
+      const h = (await one(db, `insert into hanchans (client_hanchan_id, session_id, idx, source, calc_version, ended_at) values (gen_random_uuid(), $1, $2, 'manual', 1, now()) returning id`, [s, k])).id;
+      for (let i = 0; i < 4; i++) await db.query(`insert into hanchan_seats (hanchan_id, session_id, seat, player_id, raw_points, rank, score, box_under) values ($1,$2,$3,$4,$5,$6,$7,false)`,
+        [h, s, i, A.pl[i], [40000, 30000, 20000, 10000][i], i + 1, [50, 10, -20, -40][i]]);
+      hs.push(h);
+    }
+    return { s, hs };
+  };
+  const live = await mk(false);
+  await db.query(`update hanchans set deleted_at = now() where id = $1`, [live.hs[1]]);  // ゴミ箱の半荘
+  const trashed = await mk(true);                                                        // ゴミ箱の日（半荘には印が無い）
+  return { live, trashed };
+}
+const restore = async (db, u, file, req = null) => { await as(db, u); return (await one(db, `select restore_group_backup($1, coalesce($2::uuid, gen_random_uuid())) as v`, [file, req])).v; };
+const exportAs = async (db, u, g) => { await as(db, u); return (await one(db, `select export_group_backup($1) as v`, [g])).v; };
+{
+  const db = await backupDb();
+  const A = await stage(db, 'A');
+  const days = await addManualDays(db, A);
+  await expectFail(db, '持ち主でない人は書き出せない（DEC-064 決定1）', 'only the owner can export', `select set_config('app.uid', $1, false), export_group_backup($2)`, [A.second, A.g]);
+  const file = await exportAs(db, A.owner, A.g);
+  mark(file.format === 'jong-key-group-backup' && file.format_version === 1 && file.kid === 'k1' && /^[0-9a-f]{64}$/.test(file.sig), '持ち主は書き出せる（包みと署名）');
+  const p = JSON.parse(file.payload);
+  mark(p.sessions.length === 2 && p.sessions.every(s => s.ref !== days.trashed.s), 'ゴミ箱の日は入らない（半荘に印が無くても日の印で外す＝DEC-074 決定6）');
+  mark(p.sessions.find(s => s.ref === days.live.s).hanchans.length === 1, 'ゴミ箱の半荘は入らない（DEC-064 決定2）');
+  mark(!file.payload.includes(A.owner) && !file.payload.includes(A.second), 'アカウントの ID は入らない（DEC-064 決定2）');
+  const groupsBefore = await count(db, `select count(*) from groups`);
+  const g1 = await restore(db, A.newbie, file);
+  mark(g1 !== A.g && await count(db, `select count(*) from groups`) === groupsBefore + 1, '書き出した本人でなくても戻せて、新しいグループができる（DEC-064 決定4・DEC-073 決定4）');
+  mark(await count(db, `select count(*) from group_memberships where group_id = $1 and user_id = $2 and role = 'owner'`, [g1, A.newbie]) === 1
+    && await count(db, `select count(*) from group_memberships where group_id = $1`, [g1]) === 1, '戻した人が1人だけの持ち主になる');
+  mark(await count(db, `select count(*) from group_players where group_id = $1`, [g1]) === 4
+    && await count(db, `select count(*) from group_players where group_id = $1 and link_state = 'never' and linked_user_id is null`, [g1]) === 4, '枠は表示名だけで、だれにもつながない（戻した人の枠も作らない）');
+  const cnt = async (g, tbl, via) => count(db, `select count(*) from ${tbl} x ${via} where s.group_id = $1`, [g]);
+  const viaH = `join hanchans h on h.id = x.hanchan_id join sessions s on s.id = h.session_id`;
+  const srcWhere = `and s.deleted_at is null and h.deleted_at is null`;
+  const src = async (tbl) => count(db, `select count(*) from ${tbl} x ${viaH} where s.group_id = $1 ${srcWhere}`, [A.g]);
+  const dst = async (tbl) => count(db, `select count(*) from ${tbl} x ${viaH} where s.group_id = $1`, [g1]);
+  let same = true;
+  for (const tbl of ['hanchan_seats', 'hanchan_awards', 'hands', 'hand_players', 'hand_wins', 'hanchan_yakuman']) if (await src(tbl) !== await dst(tbl)) same = false;
+  mark(same && await count(db, `select count(*) from hanchans h join sessions s on s.id = h.session_id where s.group_id = $1`, [g1]) === 2, '着席・賞・局・局の子・和了・役満の数が、書き出したもの（ゴミ箱を除く）と同じ');
+  mark((await one(db, `select sum(x.score)::int as v from hanchan_seats x join hanchans h on h.id = x.hanchan_id join sessions s on s.id = h.session_id where s.group_id = $1`, [g1])).v
+     === (await one(db, `select sum(x.score)::int as v from hanchan_seats x join hanchans h on h.id = x.hanchan_id join sessions s on s.id = h.session_id where s.group_id = $1 and s.deleted_at is null and h.deleted_at is null`, [A.g])).v,
+     'スコアは署名の付いた値をそのまま入れる');
+  const ss = (await db.query(`select closed_kind, closed_by, closed_at is not null as c, restored_at is not null as r, live_table_id from sessions where group_id = $1 order by played_on`, [g1])).rows;
+  mark(ss.every(s => s.closed_kind === 'restored' && s.closed_by === null && s.c && s.r), '戻した日は清算済み（closed_kind=restored・closed_by なし）で、戻した日の印が付く');
+  const tday = ss.find(s => s.live_table_id);
+  mark(!!tday && (await one(db, `select status, opened_paid, trial, state is null as n from live_tables where id = $1`, [tday.live_table_id])).status === 'ended'
+    && ss.filter(s => s.live_table_id).length === 1, '卓の日は終えた卓の行を作ってつなぐ（手入力の日に化けない）');
+  mark(await count(db, `select count(*) from hanchans h join sessions s on s.id = h.session_id where s.group_id = $1 and h.table_detail`, [g1]) === 0
+    && await count(db, `select count(*) from table_trial_uses where user_id = $1`, [A.newbie]) === 0, '戻した半荘は詳しい実況の対象にならず、お試しも数えない（戻しは保存ではない）');
+  const anyDay = (await one(db, `select id from sessions where group_id = $1 limit 1`, [g1])).id;
+  mark((await one(db, `select private.commentary_day_ok($1, current_date) as v`, [anyDay])).v === false, '戻した日には新しく実況を作らない（DEC-076 決定3）');
+  const dr = await one(db, `select g.default_rule_version_id as d, rv.group_id as rg from groups g join rule_versions rv on rv.id = g.default_rule_version_id where g.id = $1`, [g1]);
+  mark(dr && dr.rg === g1, '既定の版は、このグループの版として写したものを指す');
+  // 2回目（別の要求）と送り直し（同じ要求）
+  const req = '00000000-0000-0000-0000-00000000a017';
+  const g2 = await restore(db, A.newbie, file, req);
+  mark(g2 !== g1, '同じファイルを2回戻すと、別の新しいグループになる（ID がぶつからない＝DEC-064 決定4）');
+  mark(await restore(db, A.newbie, file, req) === g2, '同じ人の同じ要求の ID なら、前に作ったグループを返す（送り直し）');
+  await as(db, A.member);
+  await expectFail(db, 'ほかの人が同じ要求の ID を使うと断る', 'restore request id is taken', `select restore_group_backup($1, $2)`, [file, req]);
+  mark(await count(db, `select count(*) from hanchans h join sessions s on s.id = h.session_id where s.group_id = $1 ${srcWhere}`, [A.g]) === 2, '書き出した元のグループは変わらない');
+  // 書き換え・鍵
+  await as(db, A.newbie);
+  const before = await count(db, `select count(*) from groups`);
+  await expectFail(db, '中身を1字でも書き換えたら戻せない', 'backup signature mismatch', `select restore_group_backup($1, gen_random_uuid())`, [{ ...file, payload: file.payload.replace('"raw_points": 40000', '"raw_points": 40100') }]);
+  await expectFail(db, '署名を書き換えても戻せない', 'backup signature mismatch', `select restore_group_backup($1, gen_random_uuid())`, [{ ...file, sig: file.sig.replace(/^./, c => c === '0' ? '1' : '0') }]);
+  await expectFail(db, '鍵の名前を付け替えても戻せない（署名に kid が入る）', 'unknown backup key', `select restore_group_backup($1, gen_random_uuid())`, [{ ...file, kid: 'k9' }]);
+  await expectFail(db, '知らない形式の版は戻せない', 'unknown backup format', `select restore_group_backup($1, gen_random_uuid())`, [{ ...file, format_version: 2 }]);
+  mark(await count(db, `select count(*) from groups`) === before, '戻せなかったときは何も作らない');
+  await as(db, null);
+  await db.query(`insert into vault.decrypted_secrets values ('backup_signing_key:k2', $1) on conflict do nothing`, ['22'.repeat(32)]);
+  await db.query(`update vault.decrypted_secrets set decrypted_secret = 'k2' where name = 'backup_signing_current_kid'`);
+  mark((await exportAs(db, A.owner, A.g)).kid === 'k2', '鍵を替えたら、新しい書き出しは新しい鍵で署名する');
+  mark(!!(await restore(db, A.newbie, file)), '鍵を替えても、前の鍵の署名のファイルを戻せる（前の鍵を残す）');
+  await as(db, null);
+  await db.query(`delete from vault.decrypted_secrets where name = 'backup_signing_key:k1'`);
+  await as(db, A.newbie);
+  await expectFail(db, '前の鍵を消したら、その鍵のファイルは戻せない（鍵が漏れたとき）', 'unknown backup key', `select restore_group_backup($1, gen_random_uuid())`, [file]);
+  await as(db, null);
+}
+{
+  // 書き出せない場面（DEC-076 決定4・DEC-073）と、ゲート（DEC-076 決定2）
+  const db = await backupDb();
+  const A = await stage(db, 'A');
+  const B = await stage(db, 'B');
+  await db.query(`update groups set deleted_at = now() where id = $1`, [A.g]);
+  await as(db, A.owner);
+  await expectFail(db, '消したグループは、保存期間の中でも書き出せない（先に戻す＝DEC-076 決定4）', 'only the owner can export', `select export_group_backup($1)`, [A.g]);
+  await as(db, null);
+  await db.query(`delete from group_memberships where group_id = $1 and user_id = $2`, [B.g, B.owner]);
+  await as(db, B.second);
+  await expectFail(db, '持ち主のいない（読むだけの）グループは、だれも書き出せない', 'only the owner can export', `select export_group_backup($1)`, [B.g]);
+  // ゲート: 署名は合っているが賞の合計が0でない中身（計算の決まりが変わったとき）
+  const C = await stage(db, 'C');
+  await as(db, null);
+  await db.query(`update hanchan_awards set amount = amount + 1 where hanchan_id = $1 and seat = 0`, [C.h]);
+  const bad = await exportAs(db, C.owner, C.g);
+  await as(db, C.newbie);
+  const before = await count(db, `select count(*) from groups`);
+  await expectFail(db, '署名が合っていても、ゲート（賞の合計が0）に通らない半荘があれば戻さない', 'backup gate failed: awards', `select restore_group_backup($1, gen_random_uuid())`, [bad]);
+  mark(await count(db, `select count(*) from groups`) === before, '1つでも通らなければ全部作らない（DEC-076 決定2）');
+  await as(db, null);
+  // 素点の合計（版に持ち点があるとき）
+  await db.query(`update hanchan_awards set amount = amount - 1 where hanchan_id = $1 and seat = 0`, [C.h]);
+  const rv2 = (await one(db, `insert into rule_versions (group_id, schema_version, snapshot, created_by) values ($1, 1, '{"playerCount":4,"startPoints":30000}', $2) returning id`, [C.g, C.owner])).id;
+  await db.query(`update sessions set rule_version_id = $1 where id = $2`, [rv2, C.s]);
+  const bad2 = await exportAs(db, C.owner, C.g);
+  await as(db, C.newbie);
+  await expectFail(db, '素点の合計が持ち点×人数と合わない半荘があれば戻さない', 'backup gate failed: raw points', `select restore_group_backup($1, gen_random_uuid())`, [bad2]);
+  await as(db, null);
 }
 
 console.log(`\n${results.filter(Boolean).length}/${results.length} が期待どおり`);
