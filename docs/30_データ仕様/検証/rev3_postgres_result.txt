@@ -17,12 +17,12 @@
 ✓ 最後の持ち主が退会しても、持ち主は自動で誰にも渡らない（DEC-008 決定4）
 ✓ グループと残りの所属者3人はそのまま
 — 15: 所属の削除・退会による後始末（RPC の経路は試していない。REV-PLAN-026）—
-✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"80575213-cb32-44d6-b34c-ca349719a0b5"}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"44674be3-387c-4fc4-ad85-54f28ace0e84"}
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: A の claim の承認者（持ち主）は残る
-✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の claim の行は残り、申請者はそのまま — {"claimant_user_id":"a8c679bd-5634-4954-ad30-abb1d6d18f80"}
+✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の claim の行は残り、申請者はそのまま — {"claimant_user_id":"f81bbbeb-6cbf-4251-b4d6-6b7eaf765bdb"}
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: 抜けた人は A の所属者ではない
 ✓ 所属の行の削除（leave_group・remove_member が行う操作）: B の所属は残る
-✓ 退会（delete_account）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"7f2711a4-be3c-4823-9862-0b8293b8a37e"}
+✓ 退会（delete_account）: A の claim の行は残り、申請者だけ NULL — {"claimant_user_id":null,"decided_by":"aa21e3e9-628f-4de1-8ed2-27124a9ce82d"}
 ✓ 退会（delete_account）: A の claim の承認者（持ち主）は残る
 ✓ 退会（delete_account）: B の claim の行は残り、申請者は NULL — {"claimant_user_id":null}
 ✓ 退会（delete_account）: 抜けた人は A の所属者ではない
@@ -408,5 +408,33 @@
 ✓ 今の鍵の名前が指す鍵が無ければ書き出さない（F17-1） — 狙いどおり拒否: backup signing key is not set
 ✓ ログインした人の役割から、鍵を返す関数は呼べない — 狙いどおり拒否: permission denied for function backup_signing_key
 ✓ ログインした人の役割から、署名の関数も呼べない — 狙いどおり拒否: permission denied for function backup_sig
+— 30: 18版目（DEC-077）: 保存期間と定期の仕事（消したグループ90日・読むだけは1年・所属者0人・運用の記録）—
+✓ 持ち主がいる間は ownerless_at が付かない
+✓ 持ち主がいるグループは、5年だれも開かなくても消さない（DEC-077 決定2・3）
+✓ 持ち主が抜けたら、読むだけになった時刻（ownerless_at）が付く
+✓ 最後に開いたのが2年前でも、読むだけになった時から1年は残す（遅い方から数える＝F15 Q-2）
+✓ 消された状態にする30日前から知らせる
+✓ 読むだけで400日だれも開かなければ、消された状態にしてよい
+✓ 所属者が開けば last_viewed_at が進み、そこから1年残る
+✓ 同じ日にもう一度開いても書かない（1日1回まで）
+✓ 所属していない人は touch_group を呼べない — 狙いどおり拒否: not a member
+✓ 読むだけで1年だれも開かないグループは、消された状態（idle）になる
+✓ 消された状態から90日で完全に消してよくなる
+✓ 読むだけで消されたグループは、残った所属者にも戻せない（持ち主がいない） — 狙いどおり拒否: only the owner can restore
+✓ 1人でも残っていれば消された状態にしない
+✓ 最後の所属が消えたら、消された状態（empty）になる（だれも見られない）
+✓ 持ち主が消したグループは、90日の中なら持ち主が戻せる
+✓ 90日を過ぎたら戻せない（バックアップからだけ） — 狙いどおり拒否: cannot restore
+✓ 持ち主が消したもの（owner）でなければ、持ち主でも戻せない（運用で付けた理由の守り） — 狙いどおり拒否: cannot restore
+✓ 最後の1人（持ち主）が退会しても、消された状態（empty）になり読むだけの時刻も付く
+✓ 広告を出した日は7日で消す
+✓ 参加の失敗は30日で消す
+✓ 招待コードは期限の後30日で消す
+✓ 課金の通知は反映から1年で消し、反映の待ちは消さない
+✓ 課金の取り直しの記録は1年の中なら残す
+✓ AI 実況の試みは30日で消す
+✓ 生成中（pending）の試みは30日を過ぎても消さない
+✓ 終えた卓の盤面は7日で NULL にし、行は残す
+✓ 記録（半荘）は運用の記録の掃除で消えない
 
-383/383 が期待どおり
+410/410 が期待どおり
