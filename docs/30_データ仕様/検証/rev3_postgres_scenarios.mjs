@@ -221,7 +221,8 @@ async function fresh({ withReleaseTrigger = true, naiveRuleTrigger = false, cryp
         where group_id = old.group_id and status = 'live' and (started_by = old.user_id or started_by is null);
       -- 18版目（DEC-077 決定2）: 持ち主が消えたら読むだけになった時刻を付ける。所属が1人も残らなければ消された状態にする（だれも見られない）
       if old.role = 'owner' then
-        update public.groups set ownerless_at = now() where id = old.group_id and ownerless_at is null;
+        -- 18版目のレビュー（F18-6）: 毎回付け直す（最後に持ち主がいなくなった時刻）
+        update public.groups set ownerless_at = now() where id = old.group_id;
       end if;
       if not exists (select 1 from public.group_memberships m where m.group_id = old.group_id) then
         update public.groups set deleted_at = now(), deleted_reason = 'empty' where id = old.group_id and deleted_at is null;
@@ -1809,15 +1810,29 @@ const retentionFunctions = `
   create function private.group_purge_days() returns int language sql immutable as $f$ select 90 $f$;
   create function private.readonly_idle_days() returns int language sql immutable as $f$ select 365 $f$;
   create function private.readonly_notice_days() returns int language sql immutable as $f$ select 30 $f$;
-  -- 読むだけのグループを消された状態にしてよいか（持ち主がいない・最後に開いた時刻と読むだけになった時刻の遅い方から1年）
+  create function private.purge_notice_days() returns int language sql immutable as $f$ select 7 $f$;
+  create function private.ai_pending_timeout() returns interval language sql immutable as $f$ select interval '10 minutes' $f$;
+  create function private.auto_close_live_table_hours() returns int language sql immutable as $f$ select 48 $f$;
+  -- 読むだけのグループを消された状態にしてよいか（持ち主がいない・最後に開いた時刻と読むだけになった時刻の遅い方から1年＋1日。
+  --   ＋1日は touch_group が1日1回しか書かない分＝18版目のレビュー C18-2）
   create function private.group_idle_due(g uuid, at_now timestamptz) returns bool language sql stable security definer set search_path = '' as $f$
     select coalesce((select gr.deleted_at is null and not private.has_owner(g)
-      and greatest(gr.last_viewed_at, coalesce(gr.ownerless_at, gr.last_viewed_at)) + make_interval(days => private.readonly_idle_days()) <= at_now
+      and greatest(gr.last_viewed_at, coalesce(gr.ownerless_at, gr.last_viewed_at)) + make_interval(days => private.readonly_idle_days() + 1) <= at_now
       from public.groups gr where gr.id = g), false)
   $f$;
-  -- 知らせを出してよいか（消された状態にする30日前から）
+  -- 知らせを出してよいか（消された状態にする30日前から。同じ期限で送ったら二度送らない＝C18-1・F18-1）
   create function private.group_idle_notice_due(g uuid, at_now timestamptz) returns bool language sql stable security definer set search_path = '' as $f$
     select private.group_idle_due(g, at_now + make_interval(days => private.readonly_notice_days()))
+      and coalesce((select gr.idle_notified_at is null or gr.idle_notified_at < greatest(gr.last_viewed_at, coalesce(gr.ownerless_at, gr.last_viewed_at))
+                    from public.groups gr where gr.id = g), false)
+  $f$;
+  -- 持ち主が消したグループの「あと7日」（DEC-077 決定7）。消した時刻より後に送っていれば二度送らない
+  create function private.group_purge_notice_due(g uuid, at_now timestamptz) returns bool language sql stable security definer set search_path = '' as $f$
+    select coalesce((select gr.deleted_reason = 'owner'
+      and gr.deleted_at + make_interval(days => private.group_purge_days() - private.purge_notice_days()) <= at_now
+      and gr.deleted_at + make_interval(days => private.group_purge_days()) > at_now
+      and (gr.purge_notified_at is null or gr.purge_notified_at < gr.deleted_at)
+      from public.groups gr where gr.id = g), false)
   $f$;
   -- 定期の仕事の1件: グループの行を skip locked で取ってから見直し、消された状態にする
   create function private.group_mark_idle(g uuid, at_now timestamptz) returns bool language plpgsql security definer set search_path = '' as $f$
@@ -1833,12 +1848,14 @@ const retentionFunctions = `
     select coalesce((select gr.deleted_at is not null and gr.deleted_at + make_interval(days => private.group_purge_days()) <= at_now
       from public.groups gr where gr.id = g), false)
   $f$;
-  -- 本文 §3b: touch_group（所属している人。1日1回まで last_viewed_at を進める）
+  -- 本文 §3b: touch_group（所属している人。1日の中なら読むだけで返し、進めるときだけロックを取って見直す＝F18-7・C18-3）
   create function touch_group(g uuid) returns void language plpgsql security definer set search_path = '' as $f$
   begin
     if not private.is_member(g) then raise exception 'not a member'; end if;
+    if exists (select 1 from public.groups where id = g and last_viewed_at >= now() - interval '1 day') then return; end if;
     perform 1 from public.groups where id = g for update;
-    update public.groups set last_viewed_at = now() where id = g and last_viewed_at < now() - interval '1 day';
+    if not private.is_member(g) then raise exception 'not a member'; end if;
+    update public.groups set last_viewed_at = now() where id = g and deleted_at is null and last_viewed_at < now() - interval '1 day';
   end $f$;
   -- 本文 §3b: restore_group（持ち主が消したグループだけ・90日の中）
   create function restore_group(g uuid) returns void language plpgsql security definer set search_path = '' as $f$
@@ -1855,6 +1872,13 @@ const retentionFunctions = `
   create function private.retention_cleanup(at_now timestamptz) returns void language plpgsql security definer set search_path = '' as $f$
   declare today date := (at_now at time zone 'Asia/Tokyo')::date;
   begin
+    -- F18-9: 時効を過ぎた pending を先に failed・写し NULL に直す（次の呼び出しが来ない半荘の pending が残り続けない）
+    update public.ai_commentary_attempts set status = 'failed', finished_at = at_now, name_map = null
+      where status = 'pending' and started_at < at_now - private.ai_pending_timeout();
+    -- F18-3: 日の行が無いまま48時間盤面が届かない進行中の卓は終える（自動清算が当たらない）
+    update public.live_tables t set status = 'ended', updated_at = at_now
+      where t.status = 'live' and t.updated_at < at_now - make_interval(hours => private.auto_close_live_table_hours())
+        and not exists (select 1 from public.sessions s where s.live_table_id = t.id);
     delete from public.ad_interstitials where shown_on < today - 7;
     delete from public.ai_commentary_attempts where used_on < today - 30 and status <> 'pending';
     delete from public.join_attempts where attempted_at < at_now - interval '30 days';
@@ -1878,16 +1902,20 @@ const retentionFunctions = `
   await db.query(`update groups set last_viewed_at = now() - interval '2 years' where id = $1`, [A.g]);
   await db.query(`delete from group_memberships where group_id = $1 and user_id = $2`, [A.g, A.owner]);
   mark((await one(db, `select ownerless_at is not null as v from groups where id = $1`, [A.g])).v, '持ち主が抜けたら、読むだけになった時刻（ownerless_at）が付く');
-  mark(await idle(A.g, 364) === false && await idle(A.g, 366) === true,
-    '最後に開いたのが2年前でも、読むだけになった時から1年は残す（遅い方から数える＝F15 Q-2）');
-  mark((await one(db, `select private.group_idle_notice_due($1, $2::timestamptz) as v`, [A.g, at(336)])).v === true
-    && (await one(db, `select private.group_idle_notice_due($1, $2::timestamptz) as v`, [A.g, at(334)])).v === false, '消された状態にする30日前から知らせる');
+  mark(await idle(A.g, 365) === false && await idle(A.g, 367) === true,
+    '最後に開いたのが2年前でも、読むだけになった時から1年（＋1日）は残す（遅い方から数える＝F15 Q-2・C18-2）');
+  mark((await one(db, `select private.group_idle_notice_due($1, $2::timestamptz) as v`, [A.g, at(337)])).v === true
+    && (await one(db, `select private.group_idle_notice_due($1, $2::timestamptz) as v`, [A.g, at(335)])).v === false, '消された状態にする30日前から知らせる');
+  // 二度送らない（C18-1・F18-1）
+  await db.query(`update groups set idle_notified_at = now() where id = $1`, [A.g]);  // 送った時刻（起点より後）
+  mark((await one(db, `select private.group_idle_notice_due($1, $2::timestamptz) as v`, [A.g, at(338)])).v === false, '送ったら、同じ期限ではもう送らない');
   // 開けば延びる（1日1回まで）
   await db.query(`update groups set ownerless_at = now() - interval '400 days', last_viewed_at = now() - interval '400 days' where id = $1`, [A.g]);
   mark(await idle(A.g, 0) === true, '読むだけで400日だれも開かなければ、消された状態にしてよい');
   await as(db, A.second);
   await db.query(`select touch_group($1)`, [A.g]);
-  mark(await idle(A.g, 0) === false && await idle(A.g, 366) === true, '所属者が開けば last_viewed_at が進み、そこから1年残る');
+  mark(await idle(A.g, 0) === false && await idle(A.g, 367) === true, '所属者が開けば last_viewed_at が進み、そこから1年残る');
+  mark((await one(db, `select private.group_idle_notice_due($1, $2::timestamptz) as v`, [A.g, at(337)])).v === true, '開かれて延びた後、また期限が近づいたら、もう一度知らせる');
   const lv = (await one(db, `select last_viewed_at from groups where id = $1`, [A.g])).last_viewed_at;
   await db.query(`select touch_group($1)`, [A.g]);
   mark((await one(db, `select last_viewed_at from groups where id = $1`, [A.g])).last_viewed_at.getTime() === lv.getTime(), '同じ日にもう一度開いても書かない（1日1回まで）');
@@ -1922,6 +1950,16 @@ const retentionFunctions = `
   await as(db, A.owner);
   await expectFail(db, '90日を過ぎたら戻せない（バックアップからだけ）', 'cannot restore', `select restore_group($1)`, [A.g]);
   await as(db, null);
+  // 持ち主が消したグループの「あと7日」（DEC-077 決定7）
+  await db.query(`update groups set deleted_at = now() - interval '84 days', deleted_reason = 'owner', purge_notified_at = null where id = $1`, [A.g]);
+  const pn = async () => (await one(db, `select private.group_purge_notice_due($1, now()) as v`, [A.g])).v;
+  mark(await pn() === true, '持ち主が消したグループは、完全に消す7日前から持ち主へ知らせる');
+  await db.query(`update groups set purge_notified_at = now() where id = $1`, [A.g]);
+  mark(await pn() === false, '送ったら二度送らない');
+  await db.query(`update groups set deleted_at = now() - interval '82 days' where id = $1`, [A.g]);
+  mark(await pn() === false, '7日前より前は送らない');
+  await db.query(`update groups set deleted_at = now() - interval '84 days', purge_notified_at = now() - interval '100 days' where id = $1`, [A.g]);
+  mark(await pn() === true, '戻してまた消したら、新しい期限でもう一度知らせる（送った時刻が消した時刻より前）');
   await db.query(`update groups set deleted_at = now(), deleted_reason = 'idle' where id = $1`, [A.g]);
   await as(db, A.owner);
   await expectFail(db, '持ち主が消したもの（owner）でなければ、持ち主でも戻せない（運用で付けた理由の守り）', 'cannot restore', `select restore_group($1)`, [A.g]);
@@ -1945,6 +1983,9 @@ const retentionFunctions = `
   await db.query(`update billing_events set received_at = now() - interval '2 years' where event_id = 'ev-wait'`);
   await db.query(`insert into ai_commentary_attempts (group_id, used_on, kind, status, finished_at) values ($1, current_date - 31, 'manual', 'done', now()), ($1, current_date - 29, 'manual', 'done', now())`, [A.g]);
   await db.query(`insert into ai_commentary_attempts (group_id, used_on, kind, status) values ($1, current_date - 40, 'manual', 'pending')`, [A.g]);
+  await db.query(`insert into ai_commentary_attempts (group_id, used_on, kind, status, started_at, name_map) values ($1, current_date - 5, 'manual', 'pending', now() - interval '1 day', '{"P1":"x"}')`, [A.g]);
+  const staleLt = (await one(db, `insert into live_tables (id, group_id, started_by, status, seq, rev, started_at, updated_at, state) values (gen_random_uuid(), $1, $2, 'live', 1, 1, now(), now() - interval '49 hours', '{}') returning id`, [A.g, A.owner])).id;
+  const freshLt = (await one(db, `insert into live_tables (id, group_id, started_by, status, seq, rev, started_at, updated_at, state) values (gen_random_uuid(), $1, $2, 'live', 1, 1, now(), now() - interval '47 hours', '{}') returning id`, [A.g, A.owner])).id;
   await db.query(`update live_tables set status = 'ended', state = '{}', updated_at = now() - interval '8 days' where id = $1`, [A.lt]);
   await db.query(`select private.retention_cleanup(now())`);
   mark(await count(db, `select count(*) from ad_interstitials where user_id = $1`, [u]) === 1, '広告を出した日は7日で消す');
@@ -1955,7 +1996,12 @@ const retentionFunctions = `
   mark(await count(db, `select count(*) from billing_syncs`) === 1, '課金の取り直しの記録は1年の中なら残す');
   mark(await count(db, `select count(*) from ai_commentary_attempts where group_id = $1 and used_on < current_date - 30 and status <> 'pending'`, [A.g]) === 0
     && await count(db, `select count(*) from ai_commentary_attempts where group_id = $1 and used_on = current_date - 29`, [A.g]) === 1, 'AI 実況の試みは30日で消す');
-  mark(await count(db, `select count(*) from ai_commentary_attempts where group_id = $1 and status = 'pending'`, [A.g]) === 1, '生成中（pending）の試みは30日を過ぎても消さない');
+  const fixed = await one(db, `select status, name_map from ai_commentary_attempts where group_id = $1 and used_on = current_date - 5`, [A.g]);
+  mark(fixed.status === 'failed' && fixed.name_map === null, '時効を過ぎた pending は failed・写し NULL に直す（F18-9）');
+  mark(await count(db, `select count(*) from ai_commentary_attempts where group_id = $1 and used_on = current_date - 40 and status = 'pending'`, [A.g]) === 1,
+    '時効の前の pending は、30日を過ぎていても消さない');
+  mark((await one(db, `select status from live_tables where id = $1`, [staleLt])).status === 'ended' && (await one(db, `select status from live_tables where id = $1`, [freshLt])).status === 'live',
+    '半荘が届かないまま48時間盤面も届かない進行中の卓は終え、48時間の中なら終えない（F18-3）');
   const lt = await one(db, `select state, status from live_tables where id = $1`, [A.lt]);
   mark(lt.state === null && lt.status === 'ended', '終えた卓の盤面は7日で NULL にし、行は残す');
   mark(await count(db, `select count(*) from hanchans h join sessions s on s.id = h.session_id where s.group_id = $1`, [A.g]) === 1, '記録（半荘）は運用の記録の掃除で消えない');
