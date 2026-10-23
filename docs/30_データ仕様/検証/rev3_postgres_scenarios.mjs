@@ -1438,9 +1438,16 @@ const backupFunctions = `
   create function private.backup_sig(kid text, ptxt text, k bytea) returns text language sql immutable set search_path = '' as $f$
     select encode(extensions.hmac(convert_to('jong-key-group-backup.v1.' || kid || '.' || ptxt, 'UTF8'), k, 'sha256'), 'hex')
   $f$;
+  -- 名前付き定数（本文 §3f の BACKUP_MAX_BYTES・RESTORES_PER_DAY）。検証では大きさの上限を差し替えて試す
+  create function private.backup_max_bytes() returns int language sql immutable as $f$ select 20000000 $f$;
+  create function private.restores_per_day() returns int language sql immutable as $f$ select 5 $f$;
+  -- 17版目のレビュー（C17-4・F17-3）: 鍵を返す関数は public・anon・authenticated から実行の権限を外す（ほかの判定の関数と違う）
+  revoke execute on function private.backup_signing_key(text) from public;
+  revoke execute on function private.backup_current_kid() from public;
+  revoke execute on function private.backup_sig(text, text, bytea) from public;
   -- 本文 §3b・§3f: export_group_backup。持ち主だけ・1つの問い合わせで組み立てる・ゴミ箱の半荘とゴミ箱の日を入れない
   create function export_group_backup(g uuid) returns jsonb language plpgsql security definer set search_path = '' as $f$
-  declare p jsonb; ptxt text; kid text;
+  declare p jsonb; ptxt text; kid text; k bytea;
   begin
     if not private.is_owner(g) then raise exception 'only the owner can export'; end if;
     select jsonb_build_object(
@@ -1450,7 +1457,8 @@ const backupFunctions = `
                    from public.group_players gp where gp.group_id = g), '[]'),
       'rules', coalesce((select jsonb_agg(jsonb_build_object('ref', rv.id, 'schema_version', rv.schema_version, 'snapshot', rv.snapshot, 'name', l.name, 'note', l.note) order by rv.id)
                  from public.rule_versions rv left join public.rule_version_labels l on l.rule_version_id = rv.id
-                 where rv.id in (select s.rule_version_id from public.sessions s where s.group_id = g and s.deleted_at is null)
+                 where rv.group_id = g
+                    or rv.id in (select s.rule_version_id from public.sessions s where s.group_id = g and s.deleted_at is null)
                     or rv.id = gr.default_rule_version_id), '[]'),
       'default_rule', gr.default_rule_version_id,
       'sessions', coalesce((select jsonb_agg(jsonb_build_object(
@@ -1476,30 +1484,48 @@ const backupFunctions = `
           and exists (select 1 from public.hanchans h2 where h2.session_id = s.id and h2.deleted_at is null)), '[]')
     ) into p from public.groups gr where gr.id = g;
     ptxt := p::text;
+    -- 17版目のレビュー（C17-5・F17-2）: 書き出すときも同じ上限で見る（戻せないファイルを渡さない）
+    if octet_length(ptxt) > private.backup_max_bytes() then raise exception 'backup too large'; end if;
     kid := private.backup_current_kid();
+    k := private.backup_signing_key(kid);
+    -- F17-1: 鍵が引けなければ書き出さない
+    if kid is null or k is null then raise exception 'backup signing key is not set'; end if;
     return jsonb_build_object('format', 'jong-key-group-backup', 'format_version', 1, 'kid', kid, 'payload', ptxt,
-      'sig', private.backup_sig(kid, ptxt, private.backup_signing_key(kid)));
+      'sig', private.backup_sig(kid, ptxt, k));
   end $f$;
   -- 本文 §3f: restore_group_backup。署名をこの関数の中で確かめ、全部を1つのトランザクションで作る。ゲートに1つでも通らなければ全部作らない
   create function restore_group_backup(f jsonb, req uuid) returns uuid language plpgsql security definer set search_path = '' as $f$
   declare ptxt text; kid text; k bytea; p jsonb; g uuid; nid uuid; pm jsonb := '{}'; rm jsonb := '{}';
           e jsonb; r jsonb; sj jsonb; hj jsonb; hd jsonb; sid uuid; lt uuid; hid uuid; n int; snap jsonb; ex record;
-          backup_max_bytes constant int := 20000000;
+          restore_lock_class constant int := 76;
   begin
     if auth.uid() is null then raise exception 'login required'; end if;
-    select id, created_by into ex from public.groups where restore_request_id = req;
+    -- 17版目のレビュー（F17-5）: 要求の ID は必須
+    if req is null then raise exception 'restore request id is required'; end if;
+    -- C17-2・F17-7: 要求の ID の鍵を取ってから探す（同時の送り直しは1本ずつ。2本目は1本目のグループを返す）
+    perform pg_advisory_xact_lock(restore_lock_class, hashtext(req::text));
+    select id, created_by, restore_sig, deleted_at into ex from public.groups where restore_request_id = req;
     if found then
-      if ex.created_by = auth.uid() then return ex.id; end if;
-      raise exception 'restore request id is taken';
+      -- F17-4: 同じ人・同じファイルのときだけ送り直しと見なす。F17-6: 消したグループは返さない
+      if ex.created_by is distinct from auth.uid() or ex.restore_sig is distinct from f->>'sig' then raise exception 'restore request id is taken'; end if;
+      if ex.deleted_at is not null then raise exception 'restored group was deleted'; end if;
+      return ex.id;
     end if;
+    -- DEC-076 決定8: 1人1日（日本時間）5回まで。失敗した回はロールバックで残らないので数えない
+    if (select count(*) from public.groups where created_by = auth.uid() and restored_at is not null
+          and (restored_at at time zone 'Asia/Tokyo')::date = (now() at time zone 'Asia/Tokyo')::date) >= private.restores_per_day() then
+      raise exception 'too many restores today'; end if;
     if f->>'format' is distinct from 'jong-key-group-backup' or f->>'format_version' is distinct from '1' then raise exception 'unknown backup format'; end if;
     kid := f->>'kid'; ptxt := f->>'payload';
-    if ptxt is null or octet_length(ptxt) > backup_max_bytes then raise exception 'backup too large or empty'; end if;
+    -- 大きい本文を HMAC する前に上限で止める
+    if ptxt is null or octet_length(ptxt) > private.backup_max_bytes() then raise exception 'backup too large or empty'; end if;
+    -- F17-11: kid は [A-Za-z0-9_-]+ だけ
+    if kid is null or kid !~ '^[A-Za-z0-9_-]+$' then raise exception 'unknown backup key'; end if;
     k := private.backup_signing_key(kid);
     if k is null then raise exception 'unknown backup key'; end if;
     if private.backup_sig(kid, ptxt, k) is distinct from f->>'sig' then raise exception 'backup signature mismatch'; end if;
     p := ptxt::jsonb;
-    insert into public.groups (name, created_by, restored_at, restore_request_id) values (p->'group'->>'name', auth.uid(), now(), req) returning id into g;
+    insert into public.groups (name, created_by, restored_at, restore_request_id, restore_sig) values (p->'group'->>'name', auth.uid(), now(), req, f->>'sig') returning id into g;
     insert into public.group_memberships (group_id, user_id, role) values (g, auth.uid(), 'owner');
     for e in select * from jsonb_array_elements(p->'players') loop
       insert into public.group_players (group_id, display_name, color, archived_at)
@@ -1560,6 +1586,9 @@ const backupFunctions = `
             from public.hanchan_seats where hanchan_id = hid) then raise exception 'backup gate failed: seats'; end if;
         if snap ? 'startPoints' and (select sum(raw_points) from public.hanchan_seats where hanchan_id = hid) <> (snap->>'startPoints')::int * n then
           raise exception 'backup gate failed: raw points'; end if;
+        -- C17-1: スコアが全席そろって合計0（丸めの残差は1位に吸収してから保存する＝tracker 61章。計算をし直さずに残差を見る）
+        if (select count(score) <> n or coalesce(sum(score), 0) <> 0 from public.hanchan_seats where hanchan_id = hid) then
+          raise exception 'backup gate failed: score'; end if;
         if exists (select 1 from public.hanchan_awards where hanchan_id = hid group by kind, unit having count(*) <> n or sum(amount) <> 0) then
           raise exception 'backup gate failed: awards'; end if;
       end loop;
@@ -1591,11 +1620,14 @@ async function addManualDays(db, A) {
   const trashed = await mk(true);                                                        // ゴミ箱の日（半荘には印が無い）
   return { live, trashed };
 }
+// 舞台の卓の半荘にスコアを付ける（stage は素点だけ。戻すゲートでスコアの合計0を見る＝17版目のレビュー C17-1）
+const scoreStage = async (db, G) => db.query(`update hanchan_seats set score = (array[30, 10, -10, -30])[seat + 1] where hanchan_id = $1`, [G.h]);
 const restore = async (db, u, file, req = null) => { await as(db, u); return (await one(db, `select restore_group_backup($1, coalesce($2::uuid, gen_random_uuid())) as v`, [file, req])).v; };
 const exportAs = async (db, u, g) => { await as(db, u); return (await one(db, `select export_group_backup($1) as v`, [g])).v; };
 {
   const db = await backupDb();
   const A = await stage(db, 'A');
+  await scoreStage(db, A);
   const days = await addManualDays(db, A);
   await expectFail(db, '持ち主でない人は書き出せない（DEC-064 決定1）', 'only the owner can export', `select set_config('app.uid', $1, false), export_group_backup($2)`, [A.second, A.g]);
   const file = await exportAs(db, A.owner, A.g);
@@ -1664,7 +1696,9 @@ const exportAs = async (db, u, g) => { await as(db, u); return (await one(db, `s
   // 書き出せない場面（DEC-076 決定4・DEC-073）と、ゲート（DEC-076 決定2）
   const db = await backupDb();
   const A = await stage(db, 'A');
+  await scoreStage(db, A);
   const B = await stage(db, 'B');
+  await scoreStage(db, B);
   await db.query(`update groups set deleted_at = now() where id = $1`, [A.g]);
   await as(db, A.owner);
   await expectFail(db, '消したグループは、保存期間の中でも書き出せない（先に戻す＝DEC-076 決定4）', 'only the owner can export', `select export_group_backup($1)`, [A.g]);
@@ -1674,6 +1708,7 @@ const exportAs = async (db, u, g) => { await as(db, u); return (await one(db, `s
   await expectFail(db, '持ち主のいない（読むだけの）グループは、だれも書き出せない', 'only the owner can export', `select export_group_backup($1)`, [B.g]);
   // ゲート: 署名は合っているが賞の合計が0でない中身（計算の決まりが変わったとき）
   const C = await stage(db, 'C');
+  await scoreStage(db, C);
   await as(db, null);
   await db.query(`update hanchan_awards set amount = amount + 1 where hanchan_id = $1 and seat = 0`, [C.h]);
   const bad = await exportAs(db, C.owner, C.g);
@@ -1689,6 +1724,72 @@ const exportAs = async (db, u, g) => { await as(db, u); return (await one(db, `s
   const bad2 = await exportAs(db, C.owner, C.g);
   await as(db, C.newbie);
   await expectFail(db, '素点の合計が持ち点×人数と合わない半荘があれば戻さない', 'backup gate failed: raw points', `select restore_group_backup($1, gen_random_uuid())`, [bad2]);
+  await as(db, null);
+}
+{
+  // 17版目のレビュー（C17・F17）と DEC-076 決定6〜8 の場面
+  const db = await backupDb();
+  const A = await stage(db, 'A');
+  await scoreStage(db, A);
+  const unused = (await one(db, `insert into rule_versions (group_id, schema_version, snapshot, created_by) values ($1, 1, '{"playerCount":4,"memo":"unused"}', $2) returning id`, [A.g, A.owner])).id;
+  await db.query(`insert into rule_version_labels (rule_version_id, name) values ($1, 'まだ使っていない版')`, [unused]);
+  const file = await exportAs(db, A.owner, A.g);
+  mark(JSON.parse(file.payload).rules.some(r => r.ref === unused), 'どの日も使っていないグループの版も書き出す（DEC-076 決定7・C17-3・F17-8）');
+  await as(db, A.newbie);
+  await expectFail(db, '要求の ID は必須（NULL は断る＝F17-5）', 'restore request id is required', `select restore_group_backup($1, null)`, [file]);
+  const req = '00000000-0000-0000-0000-00000000b017';
+  const g1 = await restore(db, A.newbie, file, req);
+  mark(await count(db, `select count(*) from rule_versions rv join rule_version_labels l on l.rule_version_id = rv.id where rv.group_id = $1 and l.name = 'まだ使っていない版'`, [g1]) === 1, '使っていない版も戻る');
+  mark((await one(db, `select l.started_at = coalesce(h.started_at, h.ended_at) as v from live_tables l join sessions s on s.live_table_id = l.id join hanchans h on h.session_id = s.id where s.group_id = $1 order by h.idx limit 1`, [g1])).v === true,
+    '戻した卓の行の始めた時刻は、その日の最初の半荘の時刻（F17-10）');
+  // 同じ要求の ID で別のファイル（F17-4）
+  await as(db, null);
+  await db.query(`update group_players set color = '#111' where id = $1`, [A.pl[0]]);
+  const file2 = await exportAs(db, A.owner, A.g);
+  await as(db, A.newbie);
+  await expectFail(db, '同じ要求の ID で別のファイルを送ると断る（黙って前のグループを返さない）', 'restore request id is taken', `select restore_group_backup($1, $2)`, [file2, req]);
+  // 消したグループの送り直し（F17-6）
+  await as(db, null);
+  await db.query(`update groups set deleted_at = now() where id = $1`, [g1]);
+  await as(db, A.newbie);
+  await expectFail(db, '戻したグループを消した後の送り直しは、消したと返す（消したグループの ID を返さない）', 'restored group was deleted', `select restore_group_backup($1, $2)`, [file, req]);
+  // 鍵の名前の形（F17-11）・スコアのゲート（C17-1）
+  await expectFail(db, '鍵の名前に区切りの「.」は使えない', 'unknown backup key', `select restore_group_backup($1, gen_random_uuid())`, [{ ...file, kid: 'k1.x' }]);
+  await as(db, null);
+  await db.query(`update hanchan_seats set score = score + 1 where hanchan_id = $1 and seat = 0`, [A.h]);
+  const badScore = await exportAs(db, A.owner, A.g);
+  await db.query(`update hanchan_seats set score = score - 1 where hanchan_id = $1 and seat = 0`, [A.h]);
+  await as(db, A.newbie);
+  await expectFail(db, 'スコアの合計が0でない（丸め後の残差が残った）半荘があれば戻さない（C17-1）', 'backup gate failed: score', `select restore_group_backup($1, gen_random_uuid())`, [badScore]);
+  // 1人1日5回まで（DEC-076 決定8）。g1 は消したが今日の1回に数える。失敗した回は数えない
+  let made = 1;
+  for (let i = 0; i < 4; i++) { await restore(db, A.newbie, file); made++; }
+  mark(made === 5, '同じ日に5回までは戻せる（失敗した回は数えない）');
+  await as(db, A.newbie);
+  await expectFail(db, '6回目は断る（1人1日5回まで）', 'too many restores today', `select restore_group_backup($1, gen_random_uuid())`, [file]);
+  mark(!!(await restore(db, A.member, file)), 'ほかの人の回数とは別');
+  // 書き出しの上限（C17-5・F17-2）と鍵の設定漏れ（F17-1）
+  await as(db, null);
+  await db.exec(`create or replace function private.backup_max_bytes() returns int language sql immutable as $f$ select 100 $f$;`);
+  await as(db, A.owner);
+  await expectFail(db, '書き出すときも大きさの上限を見る（戻せないファイルを渡さない）', 'backup too large', `select export_group_backup($1)`, [A.g]);
+  await as(db, null);
+  await db.exec(`create or replace function private.backup_max_bytes() returns int language sql immutable as $f$ select 20000000 $f$;`);
+  await db.query(`delete from vault.decrypted_secrets where name = 'backup_signing_current_kid'`);
+  await as(db, A.owner);
+  await expectFail(db, '今の鍵の名前が無ければ書き出さない（F17-1）', 'backup signing key is not set', `select export_group_backup($1)`, [A.g]);
+  await as(db, null);
+  await db.query(`insert into vault.decrypted_secrets values ('backup_signing_current_kid', 'k9')`);
+  await as(db, A.owner);
+  await expectFail(db, '今の鍵の名前が指す鍵が無ければ書き出さない（F17-1）', 'backup signing key is not set', `select export_group_backup($1)`, [A.g]);
+  await as(db, null);
+  await db.query(`update vault.decrypted_secrets set decrypted_secret = 'k1' where name = 'backup_signing_current_kid'`);
+  // 鍵を返す関数はログインした人の役割から呼べない（C17-4・F17-3）
+  await db.exec(`create role authenticated; grant usage on schema private to authenticated; grant usage on schema public to authenticated;`);
+  await db.exec(`set role authenticated`);
+  await expectFail(db, 'ログインした人の役割から、鍵を返す関数は呼べない', 'permission denied for function backup_signing_key', `select private.backup_signing_key('k1')`);
+  await expectFail(db, 'ログインした人の役割から、署名の関数も呼べない', 'permission denied for function backup_sig', `select private.backup_sig('k1', 'x', '\\x00'::bytea)`);
+  await db.exec(`reset role`);
   await as(db, null);
 }
 
