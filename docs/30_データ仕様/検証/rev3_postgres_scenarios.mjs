@@ -50,6 +50,8 @@
 //   写しの group_idle_due・group_mark_idle・group_purge_due・touch_group・restore_group・retention_cleanup を「30」で試す
 // 19版目（2026-10-23。DEC-078）: 持ち主になれるグループの数（private.owned_groups_limit・owned_groups_count）。create_group の写しと、
 //   restore_group・restore_group_backup の上限の確かめ（人の鍵）を「31」で試す
+//   19版目の Fable のレビューの後（DEC-078 決定4 の変更・決定5）: 上限を超えた分は休止（private.group_active・can_write）・set_active_groups・
+//   owned_groups_status・restore_group の持ち主の確かめをロックの後へ（F19-1）
 //   20 の「無料の持ち主は卓を開けない」の場面は、お試しを使い切った持ち主の場面に直した（使っていない無料の持ち主はお試しで開ける）
 import { readFileSync } from 'node:fs';
 const [pgliteUrl, draftPath] = process.argv.slice(2);
@@ -78,12 +80,28 @@ const judgeFunctions = `
     select greatest(0, private.table_trial_hanchans() - (select count(*) from public.table_trial_uses u where u.user_id = auth.uid()))::int
   $f$;
   -- 19版目（DEC-078）: 持ち主になれるグループの数（無料3・個人プラン10）と、呼び手が持ち主の消されていないグループの数
+  create function private.owned_groups_limit_for(u uuid) returns int language sql stable security definer set search_path = '' as $f$
+    select case when exists (select 1 from public.user_entitlements e where e.user_id = u and e.active and e.expires_at > now()) then 10 else 3 end
+  $f$;
   create function private.owned_groups_limit() returns int language sql stable security definer set search_path = '' as $f$
-    select case when private.is_paid() then 10 else 3 end
+    select private.owned_groups_limit_for(auth.uid())
   $f$;
   create function private.owned_groups_count() returns int language sql stable security definer set search_path = '' as $f$
     select count(*)::int from public.group_memberships m join public.groups gr on gr.id = m.group_id
       where m.user_id = auth.uid() and m.role = 'owner' and gr.deleted_at is null
+  $f$;
+  -- 19版目のレビューの後（DEC-078 決定4・2026-10-24）: そのグループが持ち主にとって上限の中か（超えた分は休止＝読むだけ）。
+  --   持ち主の消されていないグループを「選んだもの（選んだ時刻の新しい順）→ 最後に開いた時刻の新しい順 → ID」で並べ、上限の数の中なら真。持ち主がいなければ偽
+  create function private.group_active(g uuid) returns bool language sql stable security definer set search_path = '' as $f$
+    with o as (select m.user_id from public.group_memberships m where m.group_id = g and m.role = 'owner'),
+         r as (select m.group_id, row_number() over (order by m.active_picked_at desc nulls last, gr.last_viewed_at desc, gr.id) as rn
+               from public.group_memberships m join public.groups gr on gr.id = m.group_id
+               where m.user_id = (select user_id from o) and m.role = 'owner' and gr.deleted_at is null)
+    select coalesce((select r.rn <= private.owned_groups_limit_for((select user_id from o)) from r where r.group_id = g), false)
+  $f$;
+  -- 書きの RPC の持ち主の判定（持ち主かつ休止でない）
+  create function private.can_write(g uuid) returns bool language sql stable security definer set search_path = '' as $f$
+    select private.is_owner(g) and private.group_active(g)
   $f$;
   -- 14版目（DEC-067 決定2・3）: 持ち主で、個人プランが期限内かお試しが残っている（16版目）。13版目までの (b)(c) は凍結（本文 §3e に元の式）
   create function private.can_table(g uuid) returns bool language sql stable security definer set search_path = '' as $f$
@@ -1877,11 +1895,12 @@ const retentionFunctions = `
   -- 本文 §3b: restore_group（持ち主が消したグループだけ・90日の中）
   create function restore_group(g uuid) returns void language plpgsql security definer set search_path = '' as $f$
   begin
-    if not exists (select 1 from public.group_memberships m where m.group_id = g and m.user_id = auth.uid() and m.role = 'owner') then
-      raise exception 'only the owner can restore'; end if;
-    -- 19版目（DEC-078）: 戻すと持ち主のグループの数に入るので、人の鍵 → グループの行の順で取ってから見る
+    -- 19版目（DEC-078）: 戻すと持ち主のグループの数に入るので、人の鍵 → グループの行の順で取ってから見る。
+    --   持ち主の確かめもグループの行を取った後（F19-1: 先に見ると、同時に抜けた元の持ち主が読むだけのグループを戻せる）
     perform pg_advisory_xact_lock(78, hashtext(auth.uid()::text));
     perform 1 from public.groups where id = g for update;
+    if not exists (select 1 from public.group_memberships m where m.group_id = g and m.user_id = auth.uid() and m.role = 'owner') then
+      raise exception 'only the owner can restore'; end if;
     if private.owned_groups_count() >= private.owned_groups_limit() then raise exception 'too many owned groups'; end if;
     if not exists (select 1 from public.groups gr where gr.id = g and gr.deleted_reason = 'owner'
                    and gr.deleted_at + make_interval(days => private.group_purge_days()) > now()) then
@@ -2030,6 +2049,22 @@ const retentionFunctions = `
 console.log('— 31: 19版目（DEC-078）: 持ち主になれるグループの数（無料3・個人プラン10）—');
 // 試していないこと: 同時に2つ作る場面（人の鍵の働き。1接続）
 const createGroupFn = `
+  -- 本文 §3b: set_active_groups・owned_groups_status（19版目のレビューの後・DEC-078 決定4・5）
+  create function set_active_groups(ids uuid[]) returns void language plpgsql security definer set search_path = '' as $f$
+  begin
+    perform pg_advisory_xact_lock(78, hashtext(auth.uid()::text));
+    if coalesce(array_length(ids, 1), 0) > private.owned_groups_limit() then raise exception 'too many active groups'; end if;
+    if exists (select 1 from unnest(ids) x(id) where not exists (select 1 from public.group_memberships m join public.groups gr on gr.id = m.group_id
+               where m.group_id = x.id and m.user_id = auth.uid() and m.role = 'owner' and gr.deleted_at is null)) then
+      raise exception 'not your group'; end if;
+    update public.group_memberships set active_picked_at = null where user_id = auth.uid() and role = 'owner';
+    update public.group_memberships set active_picked_at = now() where user_id = auth.uid() and role = 'owner' and group_id = any(ids);
+  end $f$;
+  create function owned_groups_status() returns jsonb language sql stable security definer set search_path = '' as $f$
+    select jsonb_build_object('count', private.owned_groups_count(), 'limit', private.owned_groups_limit(), 'paid', private.is_paid(),
+      'active', coalesce((select jsonb_agg(m.group_id order by m.group_id) from public.group_memberships m join public.groups gr on gr.id = m.group_id
+                          where m.user_id = auth.uid() and m.role = 'owner' and gr.deleted_at is null and private.group_active(m.group_id)), '[]'))
+  $f$;
   -- 本文 §3b: create_group の写し（数の上限と持ち主の所属まで。自分の枠・既定の版は省く）
   create function create_group(nm text) returns uuid language plpgsql security definer set search_path = '' as $f$
   declare g uuid;
@@ -2084,6 +2119,70 @@ const createGroupFn = `
   await as(db, A.newbie);
   await expectFail(db, '無料で3つ持っていたら、バックアップから戻せない（戻したグループも数える）', 'too many owned groups', `select restore_group_backup($1, gen_random_uuid())`, [file]);
   await as(db, null);
+}
+
+{
+  // 19版目のレビューの後（DEC-078 決定4・5）: 上限を超えた分は休止（読むだけ）。選び直し・入り直し・減らすで戻る
+  const db = await fresh();
+  await db.exec(retentionFunctions);
+  await db.exec(createGroupFn);
+  const A = await stage(db, 'A');
+  const u = A.newbie;
+  await paidOwner(db, u);
+  const gs = [];
+  for (let i = 0; i < 5; i++) { await as(db, u); gs.push((await one(db, `select create_group($1) as v`, ['g' + i])).v); }
+  await as(db, null);
+  for (let i = 0; i < 5; i++) await db.query(`update groups set last_viewed_at = now() - make_interval(days => $2) where id = $1`, [gs[i], 10 - i]);  // g4 が最近
+  const cw = async (g) => { await as(db, u); return (await one(db, `select private.can_write($1) as v`, [g])).v; };
+  const ws = async () => { const r = []; for (const g of gs) r.push(await cw(g)); return r.join(','); };
+  mark(await ws() === 'true,true,true,true,true', '個人プランの間は5つとも書ける');
+  await as(db, null);
+  await db.query(`update user_entitlements set expires_at = now() - interval '1 day' where user_id = $1`, [u]);
+  mark(await ws() === 'false,false,true,true,true', 'プランが切れたら、最近開いた3つだけ書け、残りは休止（読むだけ）');
+  await as(db, A.second);
+  mark(await isMember(db, gs[0], u) === true, '休止のグループも所属者は見られる（消えない）');
+  await as(db, u);
+  await expectOk(db, '使うグループを選べる（上限の数まで）', `select set_active_groups($1)`, [[gs[0], gs[1], gs[2]]]);
+  mark(await ws() === 'true,true,true,false,false', '選んだ3つが書け、ほかは休止');
+  await as(db, u);
+  await expectFail(db, '上限を超えて選べない', 'too many active groups', `select set_active_groups($1)`, [[gs[0], gs[1], gs[2], gs[3]]]);
+  await expectFail(db, '自分が持ち主でないグループは選べない', 'not your group', `select set_active_groups($1)`, [[A.g]]);
+  const st = (await one(db, `select owned_groups_status() as v`)).v;
+  mark(st.count === 5 && st.limit === 3 && st.paid === false && st.active.length === 3, '数・上限・使えるグループを返す（画面の「3/3」と休止の印）');
+  await as(db, null);
+  await db.query(`delete from group_memberships where group_id = $1 and user_id = $2`, [gs[4], u]);  // 持ち主が抜ける（見る人もいないので empty）
+  await db.query(`insert into group_memberships (group_id, user_id) values ($1, $2)`, [gs[3], A.second]);
+  await db.query(`delete from group_memberships where group_id = $1 and user_id = $2`, [gs[3], u]);  // 持ち主が抜けて読むだけ（見る人が残る）
+  await as(db, u);
+  mark((await one(db, `select private.owned_groups_count() as v`)).v === 3, '持ち主が抜けた（読むだけの）グループは、元の持ち主の数に入らない（F19 の検証の穴 a）');
+  mark(await cw(gs[0]) && await cw(gs[1]) && await cw(gs[2]), '上限の数まで減ったら全部書ける');
+  await as(db, null);
+  await db.query(`update groups set deleted_at = now(), deleted_reason = 'owner' where id = $1`, [gs[2]]);
+  await paidOwner(db, u);
+  for (let i = 0; i < 2; i++) { await as(db, u); gs.push((await one(db, `select create_group($1) as v`, ['h' + i])).v); }
+  await as(db, null);
+  await db.query(`update user_entitlements set expires_at = now() - interval '1 day' where user_id = $1`, [u]);
+  await as(db, u);
+  await expectFail(db, '上限を超えている間は、消したグループを戻せない（個人プランに入れば戻せる＝F19 Q-1）', 'too many owned groups', `select restore_group($1)`, [gs[2]]);
+  await as(db, null);
+  await paidOwner(db, u);
+  await as(db, u);
+  await expectOk(db, '個人プランに入り直せば戻せる', `select restore_group($1)`, [gs[2]]);
+  mark(await cw(gs[0]) && await cw(gs[2]) && await cw(gs[5]) && await cw(gs[6]), '個人プランに入り直せば、休止だったグループもすぐ書ける');
+  await as(db, null);
+}
+{
+  // F19 の検証の穴 b: 送り直し（同じ要求の ID）は、上限を超えていても前のグループを返す
+  const db = await backupDb();
+  const A = await stage(db, 'A');
+  await scoreStage(db, A);
+  const file = await exportAs(db, A.owner, A.g);
+  const req = '00000000-0000-0000-0000-00000000c019';
+  const g1 = await restore(db, A.newbie, file, req);
+  await as(db, null);
+  for (let i = 0; i < 2; i++) await db.query(`insert into groups (id, name, created_by) values (gen_random_uuid(), $1, $2)`, ['own' + i, A.newbie])
+    .then(async () => db.query(`insert into group_memberships (group_id, user_id, role) select id, $1, 'owner' from groups where name = $2`, [A.newbie, 'own' + i]));
+  mark(await restore(db, A.newbie, file, req) === g1, '上限（3）に達していても、同じ要求の送り直しは前のグループを返す');
 }
 
 console.log(`\n${results.filter(Boolean).length}/${results.length} が期待どおり`);
