@@ -42,6 +42,8 @@
 //   ならない・ほかの見る人も書けない）を確かめる形に書き直した。上の6版目の「持ち主のいないグループは引き継げる」は15版目で使わない
 // 16版目（2026-10-23。DEC-075・TBD-020 の 3・5・7・8）: お試し（最初の8半荘・アカウントごと）。表 table_trial_uses と live_tables.trial（本文 §3）、
 //   判定 private.is_paid・table_trial_left・table_commentary_ok（本文 §3b）、写しの table_trial_on_save（save_hanchan の数えの部分）を足し、末尾の「28」で試す。
+//   16版目のレビュー（C16・F16）: 実況の対象を半荘ごとに保存のときに決める（hanchans.table_detail。卓の印は変えない）・鍵は2つの引数の形・上限は名前付き定数・
+//   再送とアカウントごとの場面を残りがある状態／持ち主のほかのグループで・通信断の最初の半荘を一続きで、に直した
 //   20 の「無料の持ち主は卓を開けない」の場面は、お試しを使い切った持ち主の場面に直した（使っていない無料の持ち主はお試しで開ける）
 import { readFileSync } from 'node:fs';
 const [pgliteUrl, draftPath] = process.argv.slice(2);
@@ -64,19 +66,18 @@ const judgeFunctions = `
   create function private.is_paid() returns bool language sql stable security definer set search_path = '' as $f$
     select exists (select 1 from public.user_entitlements e where e.user_id = auth.uid() and e.active and e.expires_at > now())
   $f$;
-  -- 16版目（DEC-071・075）: お試しの残り＝TABLE_TRIAL_HANCHANS（8）− 呼び手の数えた半荘の数（0 より小さくしない）
+  -- 16版目（DEC-071・075）: お試しの上限 TABLE_TRIAL_HANCHANS（名前付き定数。16版目のレビュー F16 の検証の穴）と、残り＝上限 − 呼び手の数えた半荘の数（0 より小さくしない）
+  create function private.table_trial_hanchans() returns int language sql immutable as $f$ select 8 $f$;
   create function private.table_trial_left() returns int language sql stable security definer set search_path = '' as $f$
-    select greatest(0, 8 - (select count(*) from public.table_trial_uses u where u.user_id = auth.uid()))::int
+    select greatest(0, private.table_trial_hanchans() - (select count(*) from public.table_trial_uses u where u.user_id = auth.uid()))::int
   $f$;
   -- 14版目（DEC-067 決定2・3）: 持ち主で、個人プランが期限内かお試しが残っている（16版目）。13版目までの (b)(c) は凍結（本文 §3e に元の式）
   create function private.can_table(g uuid) returns bool language sql stable security definer set search_path = '' as $f$
     select private.is_owner(g) and (private.is_paid() or private.table_trial_left() > 0)
   $f$;
-  -- 16版目（DEC-075 決定3）: 卓の半荘に詳しい実況を作ってよいか。お試しの卓では数えた半荘だけ（上限を超えて届いた半荘は偽）
+  -- 16版目（DEC-075 決定3）: 卓の半荘に詳しい実況を作ってよいか。保存のときに決めた hanchans.table_detail を見る（レビュー C16 ALT-01。卓の印から毎回求めない）
   create function private.table_commentary_ok(hid uuid) returns bool language sql stable security definer set search_path = '' as $f$
-    select coalesce((select t.opened_paid and (not t.trial or exists (select 1 from public.table_trial_uses u where u.hanchan_id = hid))
-      from public.hanchans h join public.sessions s on s.id = h.session_id join public.live_tables t on t.id = s.live_table_id
-      where h.id = hid and h.source = 'table'), false)
+    select coalesce((select h.table_detail from public.hanchans h where h.id = hid and h.source = 'table'), false)
   $f$;`;
 
 // 10〜11版目の判定の補助関数（本文 §3b の5〜7つ目・DEC-045・048・050）
@@ -253,17 +254,21 @@ async function fresh({ withReleaseTrigger = true, naiveRuleTrigger = false } = {
         values (lt, g, auth.uid(), 'live', true, not private.is_paid(), 1, 1, now(), now());
     end $f$;
     -- 16版目（DEC-075）: save_hanchan のお試しの数えの部分の写し（本文 §3b「お試しの数え」）。卓の半荘を新しく受けた後に呼ぶ。
-    --   有料で開いた卓は数えない・途中で個人プランにしたら卓を有料に戻す・人の鍵を最後に取ってから残りを見る・上限を超えたら数えない（半荘は受ける）
+    --   半荘の table_detail をここで決める: 有料で開いた卓は真で数えない・お試しの卓で今個人プランなら真で数えない（卓の印は変えない）・
+    --   そうでなければ人の鍵（2つの引数の形。TRIAL_LOCK_CLASS）を最後に取ってから残りを見て、数えて真か、上限を超えて偽（半荘は受ける）
+    --   16版目のレビュー（C16 ALT-01・F16-2）で、卓の印を false に戻す形と1つの引数の鍵をやめた。同じ半荘に2度呼んでも数えは1回（on conflict）
     create function table_trial_on_save(hid uuid) returns void language plpgsql as $f$
-    declare t record;
+    declare t record; trial_lock_class constant int := 75;
     begin
       select lt.id, lt.trial into t from hanchans h join sessions s on s.id = h.session_id join live_tables lt on lt.id = s.live_table_id
         where h.id = hid and h.source = 'table';
-      if not found or not t.trial then return; end if;
-      if private.is_paid() then update live_tables set trial = false where id = t.id; return; end if;
-      perform pg_advisory_xact_lock(hashtext('trial:' || auth.uid()::text));
+      if not found then return; end if;
+      if not t.trial or private.is_paid() then update hanchans set table_detail = true where id = hid; return; end if;
+      perform pg_advisory_xact_lock(trial_lock_class, hashtext(auth.uid()::text));
+      if exists (select 1 from table_trial_uses where hanchan_id = hid) then return; end if;
       if private.table_trial_left() > 0 then
-        insert into table_trial_uses (hanchan_id, user_id) values (hid, auth.uid()) on conflict (hanchan_id) do nothing;
+        insert into table_trial_uses (hanchan_id, user_id) values (hid, auth.uid());
+        update hanchans set table_detail = true where id = hid;
       end if;
     end $f$;
     -- 15版目（DEC-073）: take_over_group（6〜14版目の写し）は外した。本文 §3e の「外したもの」に元の文`);
@@ -1277,23 +1282,38 @@ console.log('— 15版目のレビュー（ALT-01・C15-1〜3）: private.has_ow
 }
 
 console.log('— 28: 16版目（DEC-075）: 卓モードのお試し（最初の8半荘・アカウントごと）—');
-// 試していないこと: 同時に2つの保存が残り1を見る場面（人の鍵 'trial:' の働き。PGlite は1接続＝§5 の14 と同じ）
+// 試していないこと: 同時に2つの保存が残り1を見る場面（人の鍵の働き。PGlite は1接続＝§5 の14 と同じ）・save_hanchan の「保存済み」の判定
+//   （client_hanchan_id の照合は写していない。ここの再送は table_trial_on_save を2度呼ぶ形）
 // 卓の日のセッションと、その卓の半荘を作る補助（save_hanchan の受け付けの写しではない。数えの部分だけを table_trial_on_save で呼ぶ）
-const trialKit = (db, G) => ({
-  left: async u => { await as(db, u); return (await one(db, `select private.table_trial_left() as v`)).v; },
-  ok: async (u, hid) => { await as(db, u); return (await one(db, `select private.table_commentary_ok($1) as v`, [hid])).v; },
-  daySession: async lt => (await one(db, `insert into sessions (group_id, live_table_id, played_on, rule_version_id, created_by) values ($1,$2,current_date,$3,$4) returning id`, [G.g, lt, G.rv, G.owner])).id,
-  save: async (u, sid, source = 'table') => {
-    const h = (await one(db, `insert into hanchans (client_hanchan_id, session_id, idx, source, calc_version, ended_at) values (gen_random_uuid(), $1, private.next_idx($1), $2, 1, now()) returning id`, [sid, source])).id;
-    await as(db, u); await db.query(`select table_trial_on_save($1)`, [h]); return h;
-  },
-});
+const trialKit = async (db, G) => {
+  // 通信断の卓の最初の半荘: 卓の行を作る → セッション → 半荘 → 数える、を1つの文（1つのトランザクション）で行う（16版目のレビュー C16-3）
+  await db.exec(`create or replace function t_offline_first(g uuid, lt uuid, rv uuid, owner uuid) returns uuid language plpgsql as $f$
+    declare sid uuid; hid uuid;
+    begin
+      perform first_offline_table_save(g, lt);
+      insert into sessions (group_id, live_table_id, played_on, rule_version_id, created_by) values (g, lt, current_date, rv, owner) returning id into sid;
+      insert into hanchans (client_hanchan_id, session_id, idx, source, calc_version, ended_at) values (gen_random_uuid(), sid, 1, 'table', 1, now()) returning id into hid;
+      perform table_trial_on_save(hid);
+      return hid;
+    end $f$;`);
+  return {
+    left: async u => { await as(db, u); return (await one(db, `select private.table_trial_left() as v`)).v; },
+    ok: async (u, hid) => { await as(db, u); return (await one(db, `select private.table_commentary_ok($1) as v`, [hid])).v; },
+    daySession: async lt => (await one(db, `insert into sessions (group_id, live_table_id, played_on, rule_version_id, created_by) values ($1,$2,current_date,$3,$4) returning id`, [G.g, lt, G.rv, G.owner])).id,
+    save: async (u, sid, source = 'table') => {
+      const h = (await one(db, `insert into hanchans (client_hanchan_id, session_id, idx, source, calc_version, ended_at) values (gen_random_uuid(), $1, private.next_idx($1), $2, 1, now()) returning id`, [sid, source])).id;
+      await as(db, u); await db.query(`select table_trial_on_save($1)`, [h]); return h;
+    },
+    offlineFirst: async (u, lt) => { await as(db, u); return (await one(db, `select t_offline_first($1, $2, $3, $4) as v`, [G.g, lt, G.rv, G.owner])).v; },
+  };
+};
+const trialUsed = async (db, u) => count(db, `select count(*) from table_trial_uses where user_id = $1`, [u]);
 {
   const db = await fresh();
   const A = await stage(db, 'A');
-  const B = await stage(db, 'B');
-  const k = trialKit(db, A);
+  const k = await trialKit(db, A);
   mark(await k.left(A.owner) === 8, '使っていない人のお試しの残りは8（DEC-071 決定1）');
+  mark((await one(db, `select private.table_trial_hanchans() as v`)).v === 8, '上限は名前付き定数（TABLE_TRIAL_HANCHANS）から（F16 の検証の穴）');
   await as(db, A.owner);
   mark((await one(db, `select private.is_paid() as v`)).v === false && (await one(db, `select private.can_table($1) as v`, [A.g])).v === true,
     'お試しの人は卓モードを使えるが、is_paid は偽のまま（広告なし・分析は付かない＝DEC-075 決定4）');
@@ -1303,85 +1323,95 @@ const trialKit = (db, G) => ({
   mark(t1.opened_paid === true && t1.trial === true, 'お試しで開いた卓は opened_paid と trial が付く（DEC-075 決定1）');
   mark(await k.left(A.owner) === 8, '卓を開いただけでは数えない（数えるのは半荘の保存）');
   const s1 = await k.daySession(lt1);
-  const hs = [];
-  for (let i = 0; i < 8; i++) hs.push(await k.save(A.owner, s1));
-  mark(await k.left(A.owner) === 0, '卓の半荘を8つ保存したら残りは0');
+  const hs = [await k.save(A.owner, s1)];
   await as(db, A.owner);
   await db.query(`select table_trial_on_save($1)`, [hs[0]]);
-  mark(await count(db, `select count(*) from table_trial_uses where user_id = $1`, [A.owner]) === 8, '同じ半荘をもう一度数えない（再送）');
+  mark(await trialUsed(db, A.owner) === 1 && await k.left(A.owner) === 7, '同じ半荘をもう一度数えない（残りがあるときの再送。16版目のレビュー C16-2）');
+  // アカウントごと（C16-2）: 同じ人が持ち主のほかのグループでも、残りは同じ数
+  const C = (await one(db, `insert into groups (name, created_by) values ('C', $1) returning id`, [A.owner])).id;
+  await as(db, null);
+  await db.query(`insert into group_memberships (group_id, user_id, role) values ($1, $2, 'owner')`, [C, A.owner]);
+  mark(await k.left(A.owner) === 7, 'ほかのグループで持ち主でも、残りはアカウントで1つ（7のまま）');
+  for (let i = 0; i < 7; i++) hs.push(await k.save(A.owner, s1));
+  mark(await k.left(A.owner) === 0, '卓の半荘を8つ保存したら残りは0');
+  await as(db, A.owner);
+  mark((await one(db, `select private.can_table($1) as v`, [C])).v === false, '使い切った人は、自分が持ち主のほかのグループでもお試しで卓を開けない（アカウントごと）');
   const h9 = await k.save(A.owner, s1);
-  mark(await count(db, `select count(*) from hanchans where session_id = $1`, [s1]) === 9 && await count(db, `select count(*) from table_trial_uses where user_id = $1`, [A.owner]) === 8,
+  mark(await count(db, `select count(*) from hanchans where session_id = $1 and source = 'table'`, [s1]) === 9 && await trialUsed(db, A.owner) === 8,
     '上限を超えて届いた9半荘目も記録として受け、数えない（DEC-075 決定3）');
   mark(await k.ok(A.owner, hs[7]) === true && await k.ok(A.owner, h9) === false, '詳しい実況は8半荘目までで、9半荘目には作らない（DEC-075 決定3）');
   await as(db, A.owner);
-  mark((await one(db, `select table_continue_ok($1) as v`, [lt1])).v === true, '使い切っても、その卓の続き（盤面）は受ける（次の半荘を始めないのは端末の決まり）');
+  mark((await one(db, `select table_continue_ok($1) as v`, [lt1])).v === true, '使い切っても、その卓の続き（盤面）は受ける（8半荘目の終局で選ぶまで卓を終えない＝C16-1）');
   await expectFail(db, '使い切ったら新しい卓は開けない', 'table mode requires a paid plan', `select open_live_table($1, gen_random_uuid())`, [A.g]);
   await expectFail(db, '使い切ったら通信断の卓の最初の半荘も受けない', 'table mode requires a paid plan', `select first_offline_table_save($1, gen_random_uuid())`, [A.g]);
   const hm = await k.save(A.owner, s1, 'manual');
   mark(await count(db, `select count(*) from table_trial_uses where hanchan_id = $1`, [hm]) === 0, '卓の日に手入力で足した半荘は数えない');
+  await expectFail(db, '手入力の半荘に table_detail は付けられない（CHECK）', 'hanchans_check',
+    `update hanchans set table_detail = true where id = $1`, [hm]);
+  // 卓の途中で個人プランにした（C16-1・C16 ALT-01・DEC-075 決定4）: 同じ卓を続け、買った後の半荘から詳しい実況。前の上限超えは偽のまま
+  await as(db, null);
+  await paidOwner(db, A.owner);
+  const h10 = await k.save(A.owner, s1);
+  mark((await one(db, `select trial from live_tables where id = $1`, [lt1])).trial === true && await trialUsed(db, A.owner) === 8,
+    '途中で個人プランにしても、卓の印（trial）は変えず、その後の半荘は数えない');
+  mark(await k.ok(A.owner, h10) === true && await k.ok(A.owner, h9) === false,
+    '買った後の半荘は詳しい実況の対象で、買う前に上限を超えた半荘は対象にならない（C16 Q-1・ALT-01）');
+  await as(db, null);
+  await db.query(`update user_entitlements set expires_at = now() - interval '1 day' where user_id = $1`, [A.owner]);
+  mark(await k.ok(A.owner, h10) === true, 'その後に課金が切れても、保存のときに決めた対象は変わらない（table_detail は後から変えない）');
   // ゴミ箱の30日・グループの物理削除で半荘が消えても戻さない（DEC-075 決定2。半荘への外部キーを cascade で張ると落ちる）
   await as(db, null);
   await db.query(`delete from ai_commentary_attempts where hanchan_id = $1`, [hs[0]]);
   await db.query(`delete from hanchans where id = $1`, [hs[0]]);
   mark(await k.left(A.owner) === 0, 'ゴミ箱の完全削除で数えた半荘が消えても、お試しは戻らない（DEC-075 決定2）');
+  const B = await stage(db, 'B');
   mark(await k.left(B.owner) === 8, 'ほかの人のお試しは減らない（アカウントごと）');
-  await as(db, null);
-  await db.query(`insert into group_memberships (group_id, user_id) values ($1, $2)`, [B.g, A.owner]);
-  await as(db, A.owner);
-  mark((await one(db, `select private.can_table($1) as v`, [B.g])).v === false, '使い切った人は、ほかのグループでもお試しで卓を開けない（アカウントごと）');
   await as(db, null);
 }
 {
-  // 有料で開いた卓は数えない（途中で課金が切れても）・途中で個人プランにしたらその卓は有料に戻る（DEC-075 決定1・4）
+  // 有料で開いた卓は数えない（途中で課金が切れても）・課金が切れた後はお試しで開ける（DEC-075 決定1）
   const db = await fresh();
   const A = await stage(db, 'A');
-  const k = trialKit(db, A);
+  const k = await trialKit(db, A);
   await paidOwner(db, A.owner);
   await as(db, A.owner);
   const lt = '00000000-0000-0000-0000-000000001611';
   await db.query(`select open_live_table($1, $2)`, [A.g, lt]);
   mark((await one(db, `select trial from live_tables where id = $1`, [lt])).trial === false, '有料の持ち主が開いた卓は trial が付かない');
   const s = await k.daySession(lt);
-  await k.save(A.owner, s);
+  const hPaid = await k.save(A.owner, s);
   await as(db, null);
   await db.query(`update user_entitlements set expires_at = now() - interval '1 day' where user_id = $1`, [A.owner]);
   const hLapsed = await k.save(A.owner, s);
   mark(await k.left(A.owner) === 8, '有料で開いた卓の半荘は、途中で課金が切れた後の分も数えない（DEC-075 決定1）');
-  mark(await k.ok(A.owner, hLapsed) === true, '有料で開いた卓は、課金が切れた後の半荘も詳しい実況の対象（DEC-011 決定4）');
+  mark(await k.ok(A.owner, hPaid) === true && await k.ok(A.owner, hLapsed) === true, '有料で開いた卓は、課金が切れた後の半荘も詳しい実況の対象（DEC-011 決定4）');
   await as(db, A.owner);
   const lt2 = '00000000-0000-0000-0000-000000001612';
   await expectOk(db, '課金が切れた持ち主は、お試しが残っていればお試しで卓を開ける', `select open_live_table($1, $2)`, [A.g, lt2]);
-  const s2 = await k.daySession(lt2);
-  await k.save(A.owner, s2);
+  await k.save(A.owner, await k.daySession(lt2));
   mark(await k.left(A.owner) === 7, 'お試しの卓の半荘は数える');
-  await as(db, null);
-  await paidOwner(db, A.owner);
-  const hPaid = await k.save(A.owner, s2);
-  mark((await one(db, `select trial from live_tables where id = $1`, [lt2])).trial === false && await k.left(A.owner) === 7,
-    '卓の途中で個人プランにしたら、次の保存で卓は有料に戻り、その半荘は数えない（DEC-075 決定4）');
-  mark(await k.ok(A.owner, hPaid) === true, '有料に戻った卓の半荘は詳しい実況の対象');
   await as(db, null);
 }
 {
-  // 残り1で2卓を開いた・通信断で開いた卓（DEC-075 決定3）・退会（決定5）・印の CHECK
+  // 通信断で開いた卓の最初の半荘（卓の行を作る → 数える を一続きで。C16-3）・残り1で2卓・退会（決定5）・印の CHECK
   const db = await fresh();
   const A = await stage(db, 'A');
-  const k = trialKit(db, A);
+  const k = await trialKit(db, A);
   await db.query(`insert into table_trial_uses (hanchan_id, user_id) select gen_random_uuid(), $1 from generate_series(1, 7)`, [A.owner]);
   await as(db, A.owner);
   const la = '00000000-0000-0000-0000-000000001621', lb = '00000000-0000-0000-0000-000000001622';
-  await expectOk(db, '残り1でも卓を開ける（1卓目）', `select open_live_table($1, $2)`, [A.g, la]);
-  await expectOk(db, '残り1のまま、通信断の2卓目の最初の半荘も受ける（開いただけでは数えない）', `select first_offline_table_save($1, $2)`, [A.g, lb]);
+  await expectOk(db, '残り1でも卓を開ける（オンラインの1卓目）', `select open_live_table($1, $2)`, [A.g, la]);
+  const hb = await k.offlineFirst(A.owner, lb);
   mark((await one(db, `select trial from live_tables where id = $1`, [lb])).trial === true, '通信断で開いた卓も、個人プランが無ければお試しの卓');
+  mark(await k.left(A.owner) === 0 && await k.ok(A.owner, hb) === true, '通信断の卓の最初の半荘は、卓の行を作るのと同じトランザクションで数える（最後の1を使う）');
   const ha = await k.save(A.owner, await k.daySession(la));
-  const hb = await k.save(A.owner, await k.daySession(lb));
-  mark(await k.left(A.owner) === 0 && await k.ok(A.owner, ha) === true && await k.ok(A.owner, hb) === false,
-    '2卓目の半荘は記録として受け、数えず、詳しい実況も作らない（8半荘を超えて数えない）');
+  mark(await k.ok(A.owner, ha) === false && await trialUsed(db, A.owner) === 8,
+    '後から保存した1卓目の半荘は記録として受け、数えず、詳しい実況も作らない（8半荘を超えて数えない）');
   await as(db, null);
   await expectFail(db, 'お試しの印は opened_paid の卓にだけ付く（opened_paid なしの trial は作れない）', 'live_tables_check',
     `insert into live_tables (id, group_id, status, opened_paid, trial, seq, rev, started_at, updated_at) values (gen_random_uuid(), $1, 'live', false, true, 1, 1, now(), now())`, [A.g]);
   await db.query(`select delete_account($1)`, [A.owner]);
-  mark(await count(db, `select count(*) from table_trial_uses where user_id = $1`, [A.owner]) === 0, '退会したら数えた行も消える（作り直したアカウントは8に戻る。割り切る＝DEC-075 決定5）');
+  mark(await trialUsed(db, A.owner) === 0, '退会したら数えた行も消える（作り直したアカウントは8に戻る。割り切る＝DEC-075 決定5）');
 }
 
 console.log(`\n${results.filter(Boolean).length}/${results.length} が期待どおり`);
