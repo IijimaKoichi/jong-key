@@ -89,3 +89,9 @@
 - JONG-KEY の設計（rev.3 19版目）はそのまま。兄弟アプリの後に進める（DEC-066 の順番を変えた）
 - 次の番号は **DEC-080・TBD-025**
 
+## 追記（2026-10-24・mahjong-note を新設）
+
+- `../mahjong-note`（`IijimaKoichi/mahjong-note`・非公開）を新設した。麻雀成績ノートの台帳・仕様・引き継ぎはそちらが正（mahjong-note DEC-001・002）
+- TBD-024 は移管のポインタにした（作り方＝Expo＋端末内 SQLite・リポジトリ名は確定。残りは mahjong-note TBD-001〜008）
+- CLAUDE.md の起動時の fetch の一覧に `../mahjong-note` を足した
+- 次の番号は変わらず **DEC-080・TBD-025**

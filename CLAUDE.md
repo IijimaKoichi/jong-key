@@ -33,7 +33,7 @@
   Vaultの外にあるため）
 - **セッション開始時、このリポジトリの`git pull`に加えて、同じObsidian Vault
   （`Documents/GitHub/`）内の他の麻雀関連リポジトリ（`../mahjong-tracker`・
-  `../mahjong-live`）も`git fetch`し、pull漏れ（ahead/behind）が無いか確認する**
+  `../mahjong-live`・`../mahjong-note`）も`git fetch`し、pull漏れ（ahead/behind）が無いか確認する**
   （2026-09-07・本人合意。mahjong-tracker側CLAUDE.mdに詳細）。Obsidian Vault自体は
   gitリポジトリではなく、Obsidian Sync・Obsidian Gitプラグインも導入しない方針にした
   （「1 vault = 1 リポジトリ」前提のツールで、独立した複数リポジトリが並ぶこの構成とは
